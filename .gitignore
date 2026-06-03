@@ -1,0 +1,23 @@
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Environment and secrets
+.env
+.env.*
+
+# Local runtime data (regenerate with scraper)
+data/doogee.sqlite
+data/doogee.sqlite-*
+
+# IDE / OS
+.cursor/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

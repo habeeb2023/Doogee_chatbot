@@ -1,0 +1,1 @@
+"""Doogee scraper package namespace."""

@@ -1,0 +1,629 @@
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
+
+from scraper.doogee_scraper.prompts import (
+    product_search_system_prompt,
+    sanitize_customer_answer,
+)
+from scraper.doogee_scraper.i18n import LOCALIZED_LANGUAGES, chat_model_for_language, normalize_language, t, trim_history_for_language, user_answer_directive
+from scraper.doogee_scraper.rag.answer import RagEngine
+from scraper.doogee_scraper.rag.localize import localize_answer_if_needed
+from scraper.doogee_scraper.retrieval.products import (
+    ProductFinder,
+    describe_filters,
+    is_link_request,
+    is_picture_request,
+)
+from scraper.doogee_scraper.retrieval.support import is_support_question
+from scraper.doogee_scraper.llm.ollama import OllamaChatClient
+
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+STATIC_DIR = ROOT_DIR / "app" / "static"
+API_VERSION = "2026.06.03-lang-models-v4"
+
+
+class AppConfig:
+    db_path = ROOT_DIR / "data" / "doogee.sqlite"
+    ollama_url = "http://localhost:11434"
+    embedding_model = "nomic-embed-text"
+    chat_model = "llama3.2"
+    retrieval_limit = 3
+    max_context_chars = 600
+    temperature = 0.2
+    top_p = 0.9
+
+
+class DoogeeChatHandler(BaseHTTPRequestHandler):
+    config = AppConfig()
+
+    def do_GET(self) -> None:
+        path = unquote(self.path.split("?", 1)[0])
+        if path == "/api/health":
+            self._send_json(
+                {
+                    "status": "ok",
+                    "api_version": API_VERSION,
+                    "picture_routing": True,
+                }
+            )
+            return
+        if path == "/":
+            path = "/index.html"
+        file_path = (STATIC_DIR / path.lstrip("/")).resolve()
+        if not str(file_path).startswith(str(STATIC_DIR.resolve())) or not file_path.exists():
+            self.send_error(HTTPStatus.NOT_FOUND, "File not found")
+            return
+        content_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
+        data = file_path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self) -> None:
+        if self.path != "/api/ask":
+            self.send_error(HTTPStatus.NOT_FOUND, "Endpoint not found")
+            return
+
+        try:
+            payload = self._read_json()
+            question = str(payload.get("question", "")).strip()
+            if not question:
+                self._send_json({"error": "Question is required."}, status=HTTPStatus.BAD_REQUEST)
+                return
+
+            started = time.perf_counter()
+            request_settings = read_request_settings(payload, self.config)
+            language = normalize_language(payload.get("language"), question)
+            history = trim_history_for_language(
+                normalize_history(payload.get("history") or []),
+                language,
+                question,
+            )
+            context_products = payload.get("context_products") or []
+            support_question = is_support_question(question)
+            if support_question:
+                context_products = []
+
+            if is_picture_request(question):
+                picture_answer = answer_picture_question(
+                    db_path=self.config.db_path,
+                    question=question,
+                    context_products=context_products,
+                    history=history,
+                    language=language,
+                )
+                elapsed_ms = round((time.perf_counter() - started) * 1000)
+                picture_answer = finalize_response(
+                    picture_answer,
+                    handler=picture_answer.get("handler") or "picture",
+                    question=question,
+                    elapsed_ms=elapsed_ms,
+                    settings=request_settings,
+                    config=self.config,
+                )
+                self._send_json(picture_answer)
+                return
+
+            product_answer = answer_product_question(
+                db_path=self.config.db_path,
+                question=question,
+                context_products=context_products,
+                history=history,
+                language=language,
+            )
+            if product_answer is not None and not is_picture_request(question) and not support_question:
+                elapsed_ms = round((time.perf_counter() - started) * 1000)
+                if product_answer.get("handler") != "product_link" and not is_picture_request(question):
+                    product_answer = maybe_summarize_product_answer(
+                        product_answer,
+                        question=question,
+                        history=history,
+                        config=self.config,
+                        settings=request_settings,
+                        language=language,
+                    )
+                apply_image_policy(product_answer, question)
+                product_answer = finalize_response(
+                    product_answer,
+                    handler=product_answer.get("handler") or "product_search",
+                    question=question,
+                    elapsed_ms=elapsed_ms,
+                    settings=request_settings,
+                    config=self.config,
+                )
+                self._send_json(product_answer)
+                return
+
+            if is_picture_request(question):
+                picture_answer = answer_picture_question(
+                    db_path=self.config.db_path,
+                    question=question,
+                    context_products=context_products,
+                    history=history,
+                    language=language,
+                )
+                elapsed_ms = round((time.perf_counter() - started) * 1000)
+                picture_answer = finalize_response(
+                    picture_answer,
+                    handler=picture_answer.get("handler") or "picture",
+                    question=question,
+                    elapsed_ms=elapsed_ms,
+                    settings=request_settings,
+                    config=self.config,
+                )
+                self._send_json(picture_answer)
+                return
+
+            engine = RagEngine(
+                db_path=self.config.db_path,
+                ollama_url=self.config.ollama_url,
+                embedding_model=self.config.embedding_model,
+                chat_model=request_settings["chat_model"],
+                temperature=request_settings["temperature"],
+                top_p=request_settings["top_p"],
+            )
+            try:
+                answer = engine.answer(
+                    question,
+                    limit=request_settings["retrieval_limit"],
+                    tags=payload.get("tags") or None,
+                    source_type=payload.get("source_type") or infer_source_type(question),
+                    max_context_chars=request_settings["max_context_chars"],
+                    history=history,
+                    context_products=context_products,
+                    language=language,
+                )
+            finally:
+                engine.close()
+            elapsed_ms = round((time.perf_counter() - started) * 1000)
+            response_payload = to_response(answer, elapsed_ms, question)
+            apply_image_policy(response_payload, question)
+            response_payload = finalize_response(
+                response_payload,
+                handler="support" if support_question else "rag",
+                question=question,
+                elapsed_ms=elapsed_ms,
+                settings=request_settings,
+                config=self.config,
+            )
+            self._send_json(response_payload)
+        except Exception as exc:
+            self._send_json(
+                {"error": f"Unable to answer right now: {exc}"},
+                status=HTTPStatus.INTERNAL_SERVER_ERROR,
+            )
+
+    def log_message(self, format: str, *args: Any) -> None:
+        print(f"[web] {self.address_string()} - {format % args}")
+
+    def _read_json(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0"))
+        data = self.rfile.read(length).decode("utf-8")
+        return json.loads(data or "{}")
+
+    def _send_json(self, payload: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def to_response(answer, elapsed_ms: int, question: str) -> dict[str, Any]:
+    show_images = is_picture_request(question)
+    sources = [
+        {
+            "title": source.title,
+            "type": source.source_type,
+            "url": source.source_url,
+            "score": round(source.score, 4),
+            "tags": source.tags[:10],
+            "images": source.images[:5] if show_images else [],
+        }
+        for source in answer.sources
+    ]
+    products = [
+        {
+            "source_id": source.source_id,
+            "handle": source.source_id,
+            "title": source.title,
+            "url": source.source_url,
+            "image": source.images[0] if source.images else "",
+            "tags": source.tags[:6],
+            "score": round(source.score, 4),
+        }
+        for source in answer.sources
+        if source.source_type == "product"
+    ][:3]
+    return {
+        "question": answer.question,
+        "answer": answer.answer,
+        "sources": sources,
+        "images": answer.images[:8] if show_images else [],
+        "show_images": show_images,
+        "products": products,
+        "elapsed_ms": elapsed_ms,
+    }
+
+
+def finalize_response(
+    payload: dict[str, Any],
+    handler: str,
+    question: str,
+    elapsed_ms: int,
+    settings: dict[str, Any],
+    config: AppConfig | None = None,
+) -> dict[str, Any]:
+    language = settings.get("language", "en")
+    if config is not None and handler not in {"picture_miss"}:
+        payload["answer"] = localize_answer_if_needed(
+            str(payload.get("answer", "")),
+            language,
+            question,
+            ollama_url=config.ollama_url,
+            chat_model=settings["chat_model"],
+            temperature=settings["temperature"],
+            top_p=settings["top_p"],
+        )
+    payload["answer"] = sanitize_customer_answer(
+        payload.get("answer", ""),
+        strip_product_urls=not customer_wants_urls(question),
+    )
+    payload["question"] = question
+    payload["elapsed_ms"] = elapsed_ms
+    payload["settings"] = settings
+    payload["handler"] = handler
+    payload["language"] = settings.get("language", "en")
+    payload["api_version"] = API_VERSION
+    if handler == "picture":
+        payload["show_images"] = bool(payload.get("images"))
+    elif handler == "picture_miss":
+        payload["show_images"] = False
+    return payload
+
+
+def customer_wants_urls(question: str) -> bool:
+    value = question.lower()
+    return any(
+        term in value
+        for term in (
+            "url",
+            "link",
+            "direct link",
+            "http",
+            "链接",
+            "网址",
+            "produktseite",
+            "shopseite",
+            "shop-seite",
+            "lien",
+            "page produit",
+        )
+    )
+
+
+def apply_image_policy(payload: dict[str, Any], question: str) -> None:
+    show_images = is_picture_request(question)
+    payload["show_images"] = show_images
+    if show_images:
+        return
+    payload["images"] = []
+
+
+def read_request_settings(payload: dict[str, Any], config: AppConfig) -> dict[str, Any]:
+    settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else {}
+    question = str(payload.get("question") or "")
+    language = normalize_language(payload.get("language"), question)
+    return {
+        "chat_model": chat_model_for_language(language),
+        "temperature": clamp_float(settings.get("temperature"), 0.0, 1.2, config.temperature),
+        "top_p": clamp_float(settings.get("top_p"), 0.1, 1.0, config.top_p),
+        "retrieval_limit": clamp_int(settings.get("retrieval_limit"), 2, 8, config.retrieval_limit),
+        "max_context_chars": clamp_int(settings.get("max_context_chars"), 300, 1600, config.max_context_chars),
+        "language": language,
+    }
+
+
+def clamp_float(value: Any, minimum: float, maximum: float, default: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, number))
+
+
+def clamp_int(value: Any, minimum: int, maximum: int, default: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, number))
+
+
+def answer_picture_question(
+    db_path: Path,
+    question: str,
+    context_products: list[dict[str, Any]],
+    history: list[dict[str, str]] | None = None,
+    language: str | None = None,
+) -> dict[str, Any]:
+    finder = ProductFinder(db_path)
+    try:
+        return finder.answer(
+            question,
+            context_products=context_products,
+            history=history,
+            language=language,
+        ) or finder._picture_not_found_answer(normalize_language(language, question))
+    finally:
+        finder.close()
+
+
+def answer_product_question(
+    db_path: Path,
+    question: str,
+    context_products: list[dict[str, Any]],
+    history: list[dict[str, str]] | None = None,
+    language: str | None = None,
+) -> dict[str, Any] | None:
+    finder = ProductFinder(db_path)
+    try:
+        return finder.answer(
+            question,
+            context_products=context_products,
+            history=history,
+            language=language,
+        )
+    finally:
+        finder.close()
+
+
+def normalize_history(raw_history: list[dict[str, Any]]) -> list[dict[str, str]]:
+    history: list[dict[str, str]] = []
+    for turn in raw_history:
+        role = turn.get("role")
+        content = str(turn.get("content") or "").strip()
+        if role in {"user", "assistant"} and content:
+            history.append({"role": role, "content": content})
+    return history[-8:]
+
+
+def maybe_summarize_product_answer(
+    product_answer: dict[str, Any],
+    question: str,
+    history: list[dict[str, str]],
+    config: AppConfig,
+    settings: dict[str, Any],
+    language: str | None = None,
+) -> dict[str, Any]:
+    needs_llm_summary = product_answer.pop("needs_llm_summary", False)
+    lang = normalize_language(language, question)
+    handler = str(product_answer.get("handler") or "")
+    localize_via_llm = lang in LOCALIZED_LANGUAGES and handler not in {"product_link", "picture", "picture_miss"}
+
+    if not needs_llm_summary and not localize_via_llm:
+        product_answer.pop("filters", None)
+        return product_answer
+
+    filters = product_answer.pop("filters", {})
+    partial_matches = product_answer.pop("partial_matches", False)
+    filters_desc = describe_filters_dict(filters) if filters else ""
+    user_context = "\n".join(
+        f"User: {turn['content']}" for turn in history if turn.get("role") == "user"
+    )
+    partial_note = ""
+    if partial_matches:
+        partial_note = t("partial_match_note", lang)
+
+    if needs_llm_summary and filters_desc:
+        prompt = f"""Conversation so far:
+{user_context or "No prior messages."}
+
+Current question:
+{question}
+
+Combined requirements:
+{filters_desc}
+{partial_note}
+Official DOOGEE store matches:
+{product_answer.get("answer", "No matches found.")}
+
+Write a clear recommendation that respects every combined requirement above.
+
+{user_answer_directive(lang)}"""
+    else:
+        prompt = f"""Conversation so far:
+{user_context or "No prior messages."}
+
+Current question:
+{question}
+
+Official DOOGEE store data:
+{product_answer.get("answer", "No matches found.")}
+
+Write a clear, customer-friendly answer based on the data above.
+
+{user_answer_directive(lang)}"""
+    client = OllamaChatClient(
+        config.ollama_url,
+        settings["chat_model"],
+        temperature=settings["temperature"],
+        top_p=settings["top_p"],
+    )
+    try:
+        product_answer["answer"] = sanitize_customer_answer(
+            client.chat_messages(
+                [
+                    {"role": "system", "content": product_search_system_prompt(lang)},
+                    {"role": "user", "content": prompt},
+                ]
+            ),
+            strip_product_urls=True,
+        )
+    except Exception:
+        pass
+
+    return product_answer
+
+
+def describe_filters_dict(filters: dict[str, Any]) -> str:
+    from scraper.doogee_scraper.retrieval.products import ProductFilters
+
+    return describe_filters(
+        ProductFilters(
+            min_battery_mah=filters.get("min_battery_mah"),
+            max_price=filters.get("max_price"),
+            min_storage_gb=filters.get("min_storage_gb"),
+            needs_night_vision=bool(filters.get("needs_night_vision")),
+            released_since=filters.get("released_since"),
+        )
+    )
+
+
+def infer_source_type(question: str) -> str | None:
+    if is_support_question(question):
+        return "page"
+    value = question.lower()
+    product_terms = (
+        "phone",
+        "tablet",
+        "watch",
+        "headphone",
+        "speaker",
+        "product",
+        "battery",
+        "android",
+        "5g",
+        "price",
+        "recommend",
+        "compare",
+        "image",
+        "picture",
+        "photo",
+        "available",
+        "buy",
+        "rugged",
+        "手机",
+        "平板",
+        "手表",
+        "耳机",
+        "电池",
+        "价格",
+        "推荐",
+        "图片",
+        "照片",
+        "三防",
+        "户外",
+        "handy",
+        "telefon",
+        "tablet",
+        "uhr",
+        "kopfhörer",
+        "kopfhorer",
+        "akku",
+        "preis",
+        "empfehl",
+        "empfehlen",
+        "vergleich",
+        "bild",
+        "foto",
+        "kaufen",
+        "bestellen",
+        "robust",
+        "outdoor",
+        "téléphone",
+        "telephone",
+        "portable",
+        "tablette",
+        "montre",
+        "écouteurs",
+        "ecouteurs",
+        "batterie",
+        "prix",
+        "recommand",
+        "comparer",
+        "image",
+        "photo",
+        "acheter",
+        "commander",
+        "robuste",
+    )
+    support_terms = (
+        "warranty",
+        "shipping",
+        "refund",
+        "privacy",
+        "terms",
+        "保修",
+        "发货",
+        "退款",
+        "隐私",
+        "条款",
+        "garantie",
+        "versand",
+        "rückerstattung",
+        "rueckerstattung",
+        "datenschutz",
+        "agb",
+        "livraison",
+        "remboursement",
+        "retour",
+        "confidentialité",
+        "confidentialite",
+        "conditions",
+    )
+    if any(term in value for term in support_terms):
+        return "page"
+    if any(term in value for term in product_terms):
+        return "product"
+    return None
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the local Doogee chatbot web app.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--db", default=str(AppConfig.db_path))
+    parser.add_argument("--ollama-url", default=AppConfig.ollama_url)
+    parser.add_argument("--embedding-model", default=AppConfig.embedding_model)
+    parser.add_argument("--chat-model", default=AppConfig.chat_model)
+    args = parser.parse_args()
+
+    DoogeeChatHandler.config.db_path = Path(args.db)
+    DoogeeChatHandler.config.ollama_url = args.ollama_url
+    DoogeeChatHandler.config.embedding_model = args.embedding_model
+    DoogeeChatHandler.config.chat_model = args.chat_model
+
+    server = ThreadingHTTPServer((args.host, args.port), DoogeeChatHandler)
+    print("=" * 60)
+    print(f"DOOGEE Chatbot  API {API_VERSION}")
+    print(f"Running at http://{args.host}:{args.port}")
+    print("Health check: /api/health")
+    print("Picture requests return images — NOT product lists.")
+    print("If you still see old behavior, stop ALL old python servers first.")
+    print("=" * 60)
+    print(f"Using chat model: {args.chat_model}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down...")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
