@@ -83,36 +83,57 @@ class FilenameTests(unittest.TestCase):
         self.assertNotIn("..", name)
 
 
+class RelevanceColumnTests(unittest.TestCase):
+    def test_search_export_carries_match_and_relevance(self) -> None:
+        rows = search_rows(
+            "doogee v max",
+            [{"title": "Doogee V Max review", "url": "u", "match": "exact", "score": 93}],
+            [{"title": "Other phone", "channel": "c", "url": "v", "match": "none", "score": 0}],
+        )
+        parsed = parse(rows_to_csv(rows))
+        self.assertEqual((parsed[0]["match"], parsed[0]["relevance"]), ("exact", "93"))
+        self.assertEqual((parsed[1]["match"], parsed[1]["relevance"]), ("none", "0"))
+
+
 class AlertExportTests(unittest.TestCase):
-    def test_export_includes_baseline_new_and_read_with_status(self) -> None:
+    def test_export_by_ids_keeps_order_and_reports_status_and_match(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = AlertStore(Path(tmp) / "alerts.sqlite")
-            results = {"news": [{"title": "Old", "url": "https://n/old", "source": "A", "published": "2026-11-01"}], "videos": [], "errors": {}}
+            results = {"news": [{"title": "Doogee old", "url": "https://n/old", "source": "A", "published": "2026-11-01"}], "videos": [], "errors": {}}
             monitor = AlertMonitor(store, search=lambda *a, **k: results)
             alert = store.create_alert("Doogee")
-            other = store.create_alert("Other")
             monitor.check(alert["id"])  # baseline
-            monitor.check(other["id"])
             results = {
                 "news": [
-                    {"title": "Old", "url": "https://n/old", "source": "A", "published": "2026-11-01"},
-                    {"title": "Fresh", "url": "https://n/fresh", "source": "B", "published": "2026-11-16"},
-                    {"title": "Fresher", "url": "https://n/fresher", "source": "C", "published": "2026-11-16"},
+                    {"title": "Doogee old", "url": "https://n/old", "source": "A", "published": "2026-11-01"},
+                    {"title": "Doogee fresh", "url": "https://n/fresh", "source": "B", "published": "2026-11-16"},
+                    {"title": "Doogee fresher", "url": "https://n/fresher", "source": "C", "published": "2026-11-16"},
+                    {"title": "Unrelated gadget", "url": "https://n/other", "source": "D", "published": "2026-11-16"},
                 ],
                 "videos": [],
                 "errors": {},
             }
             monitor.check(alert["id"])
-            store.mark_seen(item_ids=[store.list_items(alert_id=alert["id"])[0]["id"]])  # newest becomes "read"
+            fresh, fresher, unrelated = (
+                store.list_items()[i]["id"] for i in (2, 1, 0)
+            )  # list_items is newest first
+            store.mark_seen(item_ids=[fresher])
+            baseline_id = 1  # the first stored row is the baseline "Doogee old"
 
-            everything = parse(rows_to_csv(alert_rows(store.list_export_items())))
-            doogee = {row["title"]: row["status"] for row in everything if row["keyword"] == "Doogee"}
-            self.assertEqual(doogee, {"Old": "baseline", "Fresh": "new", "Fresher": "read"})
-            self.assertTrue(all(row["origin"] == "alert" for row in everything))
-            self.assertIn("Other", {row["keyword"] for row in everything})
-
-            only_doogee = parse(rows_to_csv(alert_rows(store.list_export_items(alert["id"]))))
-            self.assertEqual({row["keyword"] for row in only_doogee}, {"Doogee"})
+            # Export a user-chosen subset, in the user's order, including a baseline row.
+            wanted = [unrelated, fresher, fresh, baseline_id]
+            rows = parse(rows_to_csv(alert_rows(store.get_items_by_ids(wanted))))
+            self.assertEqual(
+                [(r["title"], r["status"], r["match"]) for r in rows],
+                [
+                    ("Unrelated gadget", "read", "none"),   # loose items are pre-read
+                    ("Doogee fresher", "read", "exact"),
+                    ("Doogee fresh", "new", "exact"),
+                    ("Doogee old", "baseline", "exact"),
+                ],
+            )
+            self.assertTrue(all(r["origin"] == "alert" and r["keyword"] == "Doogee" for r in rows))
+            self.assertTrue(all(r["relevance"].isdigit() for r in rows))
 
 
 if __name__ == "__main__":

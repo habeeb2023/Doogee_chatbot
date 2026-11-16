@@ -7,6 +7,7 @@
   const checkAllButton = document.querySelector("#alertCheckAll");
   const markAllButton = document.querySelector("#alertMarkAll");
   const exportButton = document.querySelector("#alertExport");
+  const exportLabel = exportButton; // the button's own text carries the count
   const errorBox = document.querySelector("#alertError");
   const listEl = document.querySelector("#alertList");
   const feedEl = document.querySelector("#alertFeed");
@@ -20,6 +21,9 @@
 
   const lang = () => DoogeeI18n.loadLanguage();
   const tr = (key, vars) => DoogeeI18n.t(key, lang(), vars);
+
+  // Match level / source / text filters (shared with the Web Search tab).
+  const controls = DoogeeFilters.controls("alert", () => render());
 
   let alerts = [];
   let items = [];
@@ -52,7 +56,7 @@
   // —— Polling ——
   async function refresh() {
     try {
-      const [alertData, itemData] = await Promise.all([api("/api/alerts"), api("/api/alerts/items?limit=100")]);
+      const [alertData, itemData] = await Promise.all([api("/api/alerts"), api("/api/alerts/items?limit=300")]);
       alerts = alertData.alerts;
       intervalMinutes = alertData.interval_minutes;
       serverChecking = alertData.checking || [];
@@ -109,16 +113,24 @@
     }
   });
 
-  // Export every stored item (including ones already read and the baseline); filtered if an alert is selected.
+  // Export exactly what the feed shows after the alert selection and filters, best matches first.
   exportButton.addEventListener("click", async () => {
+    const shown = controls.apply(feedBase());
+    if (!shown.length) return;
     exportButton.disabled = true;
     try {
-      const query = selectedId === null ? "" : `?alert_id=${selectedId}`;
-      await DoogeeExport.download(fetch(`/api/alerts/export.csv${query}`), "doogee-alerts.csv");
+      await DoogeeExport.download(
+        fetch("/api/alerts/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ item_ids: DoogeeFilters.ordered(shown, "none").map((item) => item.id) }),
+        }),
+        "doogee-alerts.csv"
+      );
     } catch (error) {
       showError(`${tr("exportFailed")} ${error.status === 404 ? tr("searchRestart") : error.message}`);
     } finally {
-      exportButton.disabled = !alerts.length;
+      exportButton.disabled = controls.apply(feedBase()).length === 0;
     }
   });
 
@@ -246,17 +258,31 @@
       listEl.innerHTML = allCard + alerts.map(alertCard).join("");
     }
 
-    const visible = items.filter((item) => selectedId === null || item.alert_id === selectedId);
-    feedEl.innerHTML = visible.length
-      ? visible.map(feedItem).join("")
-      : alerts.length
+    const base = feedBase();
+    controls.refreshSources(base); // may drop a source filter that no longer exists
+    const visible = controls.apply(base);
+    if (visible.length) {
+      feedEl.innerHTML = DoogeeFilters.grouped(visible, "none", (list, loose) =>
+        list.map((item) => feedItem(item, loose)).join("")
+      );
+    } else if (base.length) {
+      feedEl.innerHTML = `<p class="muted">${esc(tr("noFilterResults"))}</p>`; // the filters hid everything
+    } else {
+      feedEl.innerHTML = alerts.length
         ? `<p class="muted">${esc(tr("alertEmptyFeed", { minutes: formatMinutes(intervalMinutes) }))}</p>`
         : "";
-    markAllButton.hidden = !visible.some((item) => !item.seen);
+    }
+    markAllButton.hidden = !base.some((item) => !item.seen);
     checkAllButton.disabled = !alerts.length;
-    exportButton.disabled = !alerts.length;
+    exportButton.disabled = visible.length === 0;
+    exportLabel.textContent = tr("exportCsvCount", { count: visible.length });
     const scope = selectedId === null ? tr("alertAllFilter") : alerts.find((a) => a.id === selectedId)?.keyword ?? "";
     exportButton.title = `${tr("exportCsv")} — ${scope}`;
+  }
+
+  // The feed after choosing an alert card, before the match/source/text filters.
+  function feedBase() {
+    return items.filter((item) => selectedId === null || item.alert_id === selectedId);
   }
 
   function alertCard(alert) {
@@ -296,7 +322,7 @@
     </button>`;
   }
 
-  function feedItem(item) {
+  function feedItem(item, loose) {
     const isVideo = item.kind === "video";
     const thumb =
       isVideo && item.thumbnail
@@ -305,11 +331,11 @@
           }</span>`
         : "";
     const meta = [item.source, item.published].filter(Boolean).map(esc).join(" · ");
-    return `<a class="feed-item${item.seen ? "" : " unread"}" data-item="${item.id}" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
+    return `<a class="feed-item${item.seen ? "" : " unread"}${loose ? " is-loose" : ""}" data-item="${item.id}" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
       ${thumb}
       <span class="feed-text">
         <span class="feed-top"><span class="tl-chip ${isVideo ? "video" : "news"}">${esc(tr(isVideo ? "timelineVideo" : "timelineNews"))}</span>
-          <span class="feed-keyword">${esc(item.keyword)}</span></span>
+          <span class="feed-keyword">${esc(item.keyword)}</span>${DoogeeFilters.chip(item)}</span>
         <span class="tl-title">${esc(item.title)}</span>
         <span class="tl-meta">${meta ? meta + " · " : ""}${esc(tr("alertFound", { time: ago(item.found_at) }))}</span>
       </span>

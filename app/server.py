@@ -58,9 +58,6 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
         if path == "/api/websearch":
             self._handle_web_search()
             return
-        if path == "/api/alerts/export.csv":
-            self._handle_alerts_export()
-            return
         if path in {"/api/alerts", "/api/alerts/items"}:
             self._handle_alerts_get(path)
             return
@@ -252,23 +249,6 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_json({"error": f"Web search failed: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
-    def _handle_alerts_export(self) -> None:
-        store = self.alert_store
-        if store is None:
-            self._send_json({"error": "Alerts are not available."}, status=HTTPStatus.SERVICE_UNAVAILABLE)
-            return
-        raw_alert = (parse_qs(urlsplit(self.path).query).get("alert_id") or [""])[0]
-        alert_id = int(raw_alert) if raw_alert.isdigit() else None
-        label = ""
-        if alert_id is not None:
-            alert = store.get_alert(alert_id)
-            if alert is None:
-                self._send_json({"error": "Alert not found."}, status=HTTPStatus.NOT_FOUND)
-                return
-            label = alert["keyword"]
-        data = rows_to_csv(alert_rows(store.list_export_items(alert_id)))
-        self._send_csv(data, safe_filename("doogee-alerts", label))
-
     def _handle_search_export(self) -> None:
         try:
             payload = self._read_json()
@@ -341,6 +321,14 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
                 raw_id = payload.get("id")
                 monitor.check_async(clamp_int(raw_id, 1, 2**31, 0) if raw_id is not None else None)
                 self._send_json({"started": True})
+            elif action == "/api/alerts/export":
+                # Export exactly the items the feed is showing (after the user's filters), in order.
+                raw_ids = payload.get("item_ids")
+                item_ids = [int(value) for value in raw_ids if str(value).isdigit()] if isinstance(raw_ids, list) else []
+                items = store.get_items_by_ids(item_ids)
+                labels = {item["keyword"] for item in items}
+                label = next(iter(labels)) if len(labels) == 1 else ""
+                self._send_csv(rows_to_csv(alert_rows(items)), safe_filename("doogee-alerts", label))
             elif action == "/api/alerts/seen":
                 raw_ids = payload.get("item_ids")
                 item_ids = [int(value) for value in raw_ids if str(value).isdigit()] if isinstance(raw_ids, list) else None

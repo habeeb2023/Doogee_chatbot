@@ -13,6 +13,7 @@
   const filterButtons = document.querySelectorAll("[data-filter]");
   const viewButtons = document.querySelectorAll("[data-view]");
   const exportButton = document.querySelector("#searchExport");
+  const exportLabel = document.querySelector("#searchExportLabel");
   const periodSelect = document.querySelector("#periodSelect");
   const periodCustom = document.querySelector("#periodCustom");
   const periodFrom = document.querySelector("#periodFrom");
@@ -26,9 +27,14 @@
 
   let lastData = null;
   let lastQuery = "";
-  let filter = "all";
+  let filter = "all"; // result type: all | news | videos
   let view = "list";
   let searchToken = 0;
+
+  // Match level / source / text / sort filters (shared with the Alerts tab).
+  const controls = DoogeeFilters.controls("search", () => lastData && renderResults(), {
+    onReset: () => setTypeFilter("all"),
+  });
 
   periodFrom.max = periodTo.max = isoDate(new Date());
 
@@ -85,10 +91,13 @@
       form.requestSubmit();
     });
   });
+  function setTypeFilter(value) {
+    filter = value;
+    filterButtons.forEach((btn) => btn.classList.toggle("active", btn.dataset.filter === value));
+  }
   filterButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
-      filter = btn.dataset.filter;
-      filterButtons.forEach((other) => other.classList.toggle("active", other === btn));
+      setTypeFilter(btn.dataset.filter);
       if (lastData) renderResults();
     });
   });
@@ -112,27 +121,38 @@
     });
   });
 
-  // —— Export: everything the current search found, regardless of the List/Timeline view or filter ——
+  // —— What is on screen: results after the type, match, source and text filters ——
+  function visibleResults() {
+    const news = filter === "videos" ? [] : controls.apply(lastData.news || []);
+    const videos = filter === "news" ? [] : controls.apply(lastData.videos || []);
+    return { news, videos, count: news.length + videos.length };
+  }
+
+  // —— Export: exactly what the filters leave visible, closest matches first ——
   exportButton.addEventListener("click", async () => {
     if (!lastData) return;
+    const shown = visibleResults();
+    if (!shown.count) return;
     exportButton.disabled = true;
     try {
       await DoogeeExport.download(
         fetch("/api/export/search", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query: lastQuery, news: lastData.news || [], videos: lastData.videos || [] }),
+          body: JSON.stringify({
+            query: lastQuery,
+            news: DoogeeFilters.ordered(shown.news, controls.state.sort),
+            videos: DoogeeFilters.ordered(shown.videos, controls.state.sort),
+          }),
         }),
         "doogee-search.csv"
       );
     } catch (error) {
       showError(`${tr("exportFailed")} ${error.status === 404 ? tr("searchRestart") : error.message}`);
     } finally {
-      exportButton.disabled = !hasResults();
+      exportButton.disabled = visibleResults().count === 0;
     }
   });
-
-  const hasResults = () => Boolean(lastData && ((lastData.news || []).length || (lastData.videos || []).length));
 
   // —— Search ——
   form.addEventListener("submit", (event) => {
@@ -167,6 +187,7 @@
       if (token !== searchToken) return;
       lastData = data;
       lastQuery = query;
+      controls.clearSourceAndText(); // sources differ per search; the match level and sort carry over
       renderResults();
     } catch (error) {
       if (token !== searchToken) return;
@@ -202,25 +223,39 @@
     }
 
     toolbar.classList.remove("hidden");
-    exportButton.disabled = !hasResults();
-    summary.textContent = tr("searchResultsFor", { count: news.length + videos.length, query: lastQuery });
+    controls.refreshSources([...news, ...videos]);
+    const shown = visibleResults();
+    const total = news.length + videos.length;
+
+    exportButton.disabled = shown.count === 0;
+    exportLabel.textContent = tr("exportCsvCount", { count: shown.count });
+    summary.textContent =
+      shown.count === total
+        ? tr("searchResultsFor", { count: total, query: lastQuery })
+        : tr("searchShownOf", { shown: shown.count, total, query: lastQuery });
 
     if (view === "timeline") {
-      results.innerHTML = renderTimeline(news, videos, errors);
+      results.innerHTML = renderTimeline(shown.news, shown.videos, errors, total);
       bindTimelineBars();
     } else {
       const parts = [];
-      if (filter !== "videos") parts.push(section(tr("searchNews"), newsIcon, news, newsRows, errors.news));
-      if (filter !== "news") parts.push(section(tr("searchVideos"), videoIcon, videos, videoGrid, errors.videos));
+      if (filter !== "videos") {
+        parts.push(section(tr("searchNews"), newsIcon, shown.news, newsRows, errors.news, news.length));
+      }
+      if (filter !== "news") {
+        parts.push(section(tr("searchVideos"), videoIcon, shown.videos, videoGrid, errors.videos, videos.length));
+      }
       results.innerHTML = parts.join("");
     }
     results.scrollTop = 0;
   }
 
-  function section(title, icon, items, renderBody, error) {
+  function section(title, icon, items, renderBody, error, totalInSection) {
     let body;
     if (items.length) {
-      body = renderBody(items);
+      body = DoogeeFilters.grouped(items, controls.state.sort, renderBody);
+    } else if (totalInSection > 0) {
+      body = `<p class="muted">${esc(tr("noFilterResults"))}</p>`; // the filters hid everything
     } else if (error) {
       body = `<p class="muted">${esc(tr("searchSectionError"))} ${esc(error)}</p>`;
     } else {
@@ -232,46 +267,48 @@
     </section>`;
   }
 
-  function newsRows(items) {
+  function newsRows(items, loose) {
     return `<div class="news-list">${items
       .map((item) => {
         const initial = esc((item.source || item.title || "?").trim().charAt(0).toUpperCase());
         const meta = [item.source, item.published].filter(Boolean).map(esc).join(" · ");
-        return `<a class="news-row" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
+        return `<a class="news-row${loose ? " is-loose" : ""}" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
           <span class="news-badge" aria-hidden="true">${initial}</span>
-          <span class="news-text"><span class="news-title">${esc(item.title)}</span><span class="news-meta">${meta}</span></span>
+          <span class="news-text"><span class="news-title">${esc(item.title)}</span><span class="news-meta">${DoogeeFilters.chip(item)}${meta}</span></span>
           <svg class="news-open" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
         </a>`;
       })
       .join("")}</div>`;
   }
 
-  function videoGrid(items) {
+  function videoGrid(items, loose) {
     return `<div class="video-grid">${items
       .map((item) => {
         const meta = [item.views, item.published].filter(Boolean).map(esc).join(" · ");
         const duration = item.duration ? `<span class="duration">${esc(item.duration)}</span>` : "";
-        return `<a class="video-tile" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
+        return `<a class="video-tile${loose ? " is-loose" : ""}" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
           <span class="thumb"><img src="${safeUrl(item.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" />${duration}</span>
           <span class="video-title">${esc(item.title)}</span>
           <span class="video-channel">${esc(item.channel)}</span>
-          <span class="video-meta">${meta}</span>
+          <span class="video-meta">${DoogeeFilters.chip(item)}${meta}</span>
         </a>`;
       })
       .join("")}</div>`;
   }
 
   // —— Timeline: mentions over time, bucketed by day / month / year ——
-  function renderTimeline(news, videos, errors) {
-    const items = [];
-    if (filter !== "videos") news.forEach((item) => items.push({ ...item, type: "news" }));
-    if (filter !== "news") videos.forEach((item) => items.push({ ...item, type: "video" }));
+  function renderTimeline(news, videos, errors, total) {
+    const items = [
+      ...news.map((item) => ({ ...item, type: "news" })),
+      ...videos.map((item) => ({ ...item, type: "video" })),
+    ];
 
     const dated = items.filter((item) => item.date).sort((a, b) => b.date.localeCompare(a.date));
     const undated = items.filter((item) => !item.date);
     if (!dated.length && !undated.length) {
       const reason = Object.values(errors)[0];
-      return `<p class="muted">${esc(reason ? `${tr("searchSectionError")} ${reason}` : tr("searchNoResults"))}</p>`;
+      const message = total > 0 ? tr("noFilterResults") : reason ? `${tr("searchSectionError")} ${reason}` : tr("searchNoResults");
+      return `<p class="muted">${esc(message)}</p>`;
     }
 
     const parts = [];
@@ -351,10 +388,10 @@
       .filter(Boolean)
       .map(esc)
       .join(" · ");
-    return `<a class="tl-item" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
+    return `<a class="tl-item${DoogeeFilters.isBest(item) ? "" : " is-loose"}" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
       <span class="tl-dot ${item.type}" aria-hidden="true"></span>
       <span class="tl-chip ${item.type}">${esc(tr(isNews ? "timelineNews" : "timelineVideo"))}</span>
-      <span class="tl-text"><span class="tl-title">${esc(item.title)}</span><span class="tl-meta">${meta}</span></span>
+      <span class="tl-text"><span class="tl-title">${esc(item.title)}</span><span class="tl-meta">${DoogeeFilters.chip(item)}${meta}</span></span>
     </a>`;
   }
 

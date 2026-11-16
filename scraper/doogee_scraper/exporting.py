@@ -23,6 +23,8 @@ COLUMNS = [
     "date",       # ISO date; approximate for videos (YouTube only gives relative ages)
     "views",
     "duration",
+    "match",      # how closely the title matches the keyword: exact, all, partial or none
+    "relevance",  # 0-100 closeness score (higher = closer to the keyword)
     "found_at",   # when the search ran / when the alert first saw the item (UTC)
     "status",     # alerts only: "new", "read" or "baseline" (already existed when the alert was created)
 ]
@@ -72,6 +74,8 @@ def search_rows(
                 "url": item.get("url"),
                 "published": item.get("published"),
                 "date": item.get("date"),
+                "match": item.get("match"),
+                "relevance": item.get("score"),
                 "found_at": found_at,
             }
         )
@@ -88,6 +92,8 @@ def search_rows(
                 "date": item.get("date"),
                 "views": item.get("views"),
                 "duration": item.get("duration"),
+                "match": item.get("match"),
+                "relevance": item.get("score"),
                 "found_at": found_at,
             }
         )
@@ -108,6 +114,8 @@ def alert_rows(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
                 "url": item.get("url"),
                 "published": item.get("published"),
                 "duration": item.get("duration"),
+                "match": item.get("match"),
+                "relevance": item.get("score"),
                 "found_at": item.get("found_at"),
                 "status": status,
             }

@@ -16,6 +16,8 @@ from urllib.parse import quote_plus
 
 import requests
 
+from .relevance import annotate
+
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -78,6 +80,9 @@ def web_search(
         video_future = pool.submit(_safe, search_youtube, query, language, limit, start, end)
         news, news_error = news_future.result()
         videos, video_error = video_future.result()
+    # Score how closely each result's name matches the keyword (the UI ranks and filters on this).
+    annotate(query, news, "source")
+    annotate(query, videos, "channel")
     return {
         "query": query,
         "period": {

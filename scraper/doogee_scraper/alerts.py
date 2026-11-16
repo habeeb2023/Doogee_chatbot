@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from .relevance import is_best_match, score_match
 from .websearch import web_search
 
 MAX_ALERTS = 20
@@ -46,6 +47,8 @@ CREATE TABLE IF NOT EXISTS alert_items (
     found_at TEXT NOT NULL,
     seen INTEGER NOT NULL DEFAULT 0,
     baseline INTEGER NOT NULL DEFAULT 0,
+    match TEXT NOT NULL DEFAULT '',
+    score INTEGER NOT NULL DEFAULT 0,
     UNIQUE (alert_id, item_key)
 );
 CREATE INDEX IF NOT EXISTS idx_alert_items_feed ON alert_items (baseline, seen, found_at);
@@ -54,6 +57,26 @@ CREATE INDEX IF NOT EXISTS idx_alert_items_feed ON alert_items (baseline, seen, 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _item_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "alert_id": row["alert_id"],
+        "keyword": row["keyword"],
+        "kind": row["kind"],
+        "url": row["url"],
+        "title": row["title"],
+        "source": row["source"],
+        "published": row["published"],
+        "thumbnail": row["thumbnail"],
+        "duration": row["duration"],
+        "found_at": row["found_at"],
+        "seen": bool(row["seen"]),
+        "baseline": bool(row["baseline"]),
+        "match": row["match"],
+        "score": int(row["score"]),
+    }
 
 
 class AlertError(ValueError):
@@ -68,6 +91,30 @@ class AlertStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as conn:
             conn.executescript(SCHEMA)
+            self._migrate(conn)
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        """Upgrade databases created before relevance scoring existed, scoring their old items."""
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(alert_items)")}
+        if "match" not in columns:
+            conn.execute("ALTER TABLE alert_items ADD COLUMN match TEXT NOT NULL DEFAULT ''")
+        if "score" not in columns:
+            conn.execute("ALTER TABLE alert_items ADD COLUMN score INTEGER NOT NULL DEFAULT 0")
+        unscored = conn.execute(
+            "SELECT i.id, i.title, i.source, a.keyword FROM alert_items i "
+            "JOIN alerts a ON a.id = i.alert_id WHERE i.match = ''"
+        ).fetchall()
+        for row in unscored:
+            result = score_match(row["keyword"], row["title"], row["source"])
+            conn.execute(
+                "UPDATE alert_items SET match = ?, score = ? WHERE id = ?",
+                (result["match"], result["score"], row["id"]),
+            )
+        # Invariant: loosely related uploads never count as unread (no badge, no notification).
+        # This also tidies items stored before relevance scoring existed.
+        conn.execute("UPDATE alert_items SET seen = 1 WHERE seen = 0 AND baseline = 0 AND match NOT IN ('exact', 'all')")
+        conn.commit()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=15)
@@ -158,12 +205,17 @@ class AlertStore:
                 is_baseline = not baseline_flags[kind]
                 for item in search_result.get(kind) or []:
                     key = item["url"] if kind == "videos" else f'{item.get("source", "")}|{item["title"]}'.casefold()
+                    source = item.get("channel") or item.get("source") or ""
+                    relevance = score_match(alert["keyword"], item["title"], source)
+                    # Only close matches should interrupt the user (badge + notification). Loosely
+                    # related uploads are still stored and listed below the divider, but pre-read.
+                    notable = is_best_match(str(relevance["match"]))
                     cursor = conn.execute(
                         """
                         INSERT OR IGNORE INTO alert_items
                             (alert_id, kind, item_key, url, title, source, published, thumbnail, duration,
-                             found_at, seen, baseline)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             found_at, seen, baseline, match, score)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             alert_id,
@@ -171,16 +223,18 @@ class AlertStore:
                             key,
                             item["url"],
                             item["title"],
-                            item.get("channel") or item.get("source") or "",
+                            source,
                             item.get("published") or "",
                             item.get("thumbnail") or "",
                             item.get("duration") or "",
                             found_at,
+                            1 if (is_baseline or not notable) else 0,
                             1 if is_baseline else 0,
-                            1 if is_baseline else 0,
+                            relevance["match"],
+                            relevance["score"],
                         ),
                     )
-                    if cursor.rowcount and not is_baseline:
+                    if cursor.rowcount and not is_baseline and notable:
                         new_items += 1
                 if is_baseline:
                     conn.execute(
@@ -211,49 +265,21 @@ class AlertStore:
         params.append(max(1, min(limit, 300)))
         with closing(self._connect()) as conn:
             rows = conn.execute(query, params).fetchall()
-        return [
-            {
-                "id": row["id"],
-                "alert_id": row["alert_id"],
-                "keyword": row["keyword"],
-                "kind": row["kind"],
-                "url": row["url"],
-                "title": row["title"],
-                "source": row["source"],
-                "published": row["published"],
-                "thumbnail": row["thumbnail"],
-                "duration": row["duration"],
-                "found_at": row["found_at"],
-                "seen": bool(row["seen"]),
-            }
-            for row in rows
-        ]
+        return [_item_dict(row) for row in rows]
 
-    def list_export_items(self, alert_id: int | None = None) -> list[dict[str, Any]]:
-        """Every stored item for export, including the baseline ones the feed hides."""
-        query = "SELECT i.*, a.keyword FROM alert_items i JOIN alerts a ON a.id = i.alert_id"
-        params: list[Any] = []
-        if alert_id is not None:
-            query += " WHERE i.alert_id = ?"
-            params.append(alert_id)
-        query += " ORDER BY a.keyword COLLATE NOCASE, i.baseline, i.id DESC"
+    def get_items_by_ids(self, item_ids: list[int]) -> list[dict[str, Any]]:
+        """The given items, in the given order (used to export exactly what the feed is showing)."""
+        ids = [int(value) for value in item_ids][:1000]
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
         with closing(self._connect()) as conn:
-            rows = conn.execute(query, params).fetchall()
-        return [
-            {
-                "keyword": row["keyword"],
-                "kind": row["kind"],
-                "url": row["url"],
-                "title": row["title"],
-                "source": row["source"],
-                "published": row["published"],
-                "duration": row["duration"],
-                "found_at": row["found_at"],
-                "seen": bool(row["seen"]),
-                "baseline": bool(row["baseline"]),
-            }
-            for row in rows
-        ]
+            rows = conn.execute(
+                f"SELECT i.*, a.keyword FROM alert_items i JOIN alerts a ON a.id = i.alert_id WHERE i.id IN ({marks})",
+                ids,
+            ).fetchall()
+        by_id = {row["id"]: _item_dict(row) for row in rows}
+        return [by_id[item_id] for item_id in ids if item_id in by_id]
 
     def mark_seen(self, alert_id: int | None = None, item_ids: list[int] | None = None) -> int:
         with closing(self._connect()) as conn:

@@ -416,9 +416,62 @@
 
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
 
-            <span data-i18n="exportCsv">Export CSV</span>
+            <span id="searchExportLabel">Export CSV</span>
 
           </button>
+
+        
+        <div class="filter-row" id="searchFilters">
+
+          <div class="filter-group">
+
+            <span class="filter-label" data-i18n="matchLabel">Match</span>
+
+            <div class="segmented" id="searchMatch" role="group" aria-label="Match">
+
+              <button type="button" class="active" data-match="everything" data-i18n="matchEverything">Everything</button>
+
+              <button type="button" data-match="all" data-i18n="matchAll">All words</button>
+
+              <button type="button" data-match="exact" data-i18n="matchExact">Exact name</button>
+
+            </div>
+
+          </div>
+
+          <label class="filter-group">
+
+            <span class="filter-label" data-i18n="sourceLabel">Source</span>
+
+            <select id="searchSource">
+
+              <option value="" data-i18n="allSources">All sources</option>
+
+            </select>
+
+          </label>
+
+          <label class="filter-group">
+
+            <span class="filter-label" data-i18n="sortLabel">Sort</span>
+
+            <select id="searchSort">
+
+              <option value="best" data-i18n="sortBest">Best match</option>
+
+              <option value="newest" data-i18n="sortNewest">Newest</option>
+
+              <option value="oldest" data-i18n="sortOldest">Oldest</option>
+
+            </select>
+
+          </label>
+
+          <input id="searchText" type="search" class="filter-text" autocomplete="off" data-i18n-placeholder="filterTextPlaceholder" placeholder="Filter these results…" />
+
+          <button id="searchReset" type="button" class="text-btn" data-i18n="resetFilters">Reset filters</button>
+
+        </div>
 
         </div>
 
@@ -512,7 +565,7 @@
 
           <button id="alertCheckAll" type="button" class="text-btn" data-i18n="alertCheckAll">Check all now</button>
 
-          <button id="alertExport" type="button" class="text-btn" data-i18n="exportCsv">Export CSV</button>
+          <button id="alertExport" type="button" class="text-btn">Export CSV</button>
 
         </div>
 
@@ -529,6 +582,42 @@
             <button id="alertMarkAll" type="button" class="text-btn" data-i18n="alertMarkAllRead">Mark all as read</button>
 
           </div>
+
+          <div class="filter-row" id="alertFilters">
+
+          <div class="filter-group">
+
+            <span class="filter-label" data-i18n="matchLabel">Match</span>
+
+            <div class="segmented" id="alertMatch" role="group" aria-label="Match">
+
+              <button type="button" class="active" data-match="everything" data-i18n="matchEverything">Everything</button>
+
+              <button type="button" data-match="all" data-i18n="matchAll">All words</button>
+
+              <button type="button" data-match="exact" data-i18n="matchExact">Exact name</button>
+
+            </div>
+
+          </div>
+
+          <label class="filter-group">
+
+            <span class="filter-label" data-i18n="sourceLabel">Source</span>
+
+            <select id="alertSource">
+
+              <option value="" data-i18n="allSources">All sources</option>
+
+            </select>
+
+          </label>
+
+          <input id="alertText" type="search" class="filter-text" autocomplete="off" data-i18n-placeholder="filterTextPlaceholder" placeholder="Filter these results…" />
+
+          <button id="alertReset" type="button" class="text-btn" data-i18n="resetFilters">Reset filters</button>
+
+        </div>
 
           <div id="alertFeed" class="alert-feed"></div>
 
@@ -710,9 +799,11 @@
 
     <script src="/export.js?v=20261116-export-v1"></script>
 
-    <script src="/websearch.js?v=20261116-export-v1"></script>
+    <script src="/filters.js?v=20261116-match-v1"></script>
 
-    <script src="/alerts.js?v=20261116-export-v1"></script>
+    <script src="/websearch.js?v=20261116-match-v1"></script>
+
+    <script src="/alerts.js?v=20261116-match-v1"></script>
 
   </body>
 
