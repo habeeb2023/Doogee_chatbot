@@ -342,102 +342,23 @@
 
         </div>
 
-        <div class="search-options">
+        <div class="options-bar">
 
-          <label class="period-field">
+          <label class="filter-group">
 
-            <span data-i18n="searchPeriod">Period</span>
+            <span class="filter-label" data-i18n="matchLabel">Match</span>
 
-            <select id="periodSelect">
+            <select id="searchMatch">
 
-              <option value="any" data-i18n="periodAny">Any time</option>
+              <option value="everything" data-i18n="matchEverything">Everything</option>
 
-              <option value="day" data-i18n="periodDay">Past 24 hours</option>
+              <option value="all" data-i18n="matchAll">All words</option>
 
-              <option value="week" data-i18n="periodWeek">Past week</option>
-
-              <option value="month" data-i18n="periodMonth">Past month</option>
-
-              <option value="year" data-i18n="periodYear">Past year</option>
-
-              <option value="custom" data-i18n="periodCustom">Custom range</option>
+              <option value="exact" data-i18n="matchExact">Exact name</option>
 
             </select>
 
           </label>
-
-          <div id="periodCustom" class="period-custom hidden">
-
-            <label class="period-field">
-
-              <span data-i18n="periodFrom">From</span>
-
-              <input type="date" id="periodFrom" />
-
-            </label>
-
-            <label class="period-field">
-
-              <span data-i18n="periodTo">To</span>
-
-              <input type="date" id="periodTo" />
-
-            </label>
-
-          </div>
-
-        </div>
-
-
-
-        <div id="searchToolbar" class="search-toolbar hidden">
-
-          <span id="searchSummary" class="search-summary"></span>
-
-          <div class="segmented" role="group" aria-label="View">
-
-            <button type="button" class="active" data-view="list" data-i18n="viewList">List</button>
-
-            <button type="button" data-view="timeline" data-i18n="viewTimeline">Timeline</button>
-
-          </div>
-
-          <div class="segmented" role="group" aria-label="Filter">
-
-            <button type="button" class="active" data-filter="all" data-i18n="searchFilterAll">All</button>
-
-            <button type="button" data-filter="news" data-i18n="searchNews">News</button>
-
-            <button type="button" data-filter="videos" data-i18n="searchVideos">YouTube videos</button>
-
-          </div>
-
-          <button id="searchExport" type="button" class="export-btn">
-
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-
-            <span id="searchExportLabel">Export CSV</span>
-
-          </button>
-
-        
-        <div class="filter-row" id="searchFilters">
-
-          <div class="filter-group">
-
-            <span class="filter-label" data-i18n="matchLabel">Match</span>
-
-            <div class="segmented" id="searchMatch" role="group" aria-label="Match">
-
-              <button type="button" class="active" data-match="everything" data-i18n="matchEverything">Everything</button>
-
-              <button type="button" data-match="all" data-i18n="matchAll">All words</button>
-
-              <button type="button" data-match="exact" data-i18n="matchExact">Exact name</button>
-
-            </div>
-
-          </div>
 
           <label class="filter-group">
 
@@ -451,27 +372,137 @@
 
           </label>
 
-          <label class="filter-group">
+          <button id="searchMoreToggle" type="button" class="more-toggle" aria-expanded="false" aria-controls="searchMore">
 
-            <span class="filter-label" data-i18n="sortLabel">Sort</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
 
-            <select id="searchSort">
+            <span data-i18n="moreOptions">More options</span>
 
-              <option value="best" data-i18n="sortBest">Best match</option>
+            <span class="more-count" hidden>0</span>
 
-              <option value="newest" data-i18n="sortNewest">Newest</option>
+            <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
 
-              <option value="oldest" data-i18n="sortOldest">Oldest</option>
-
-            </select>
-
-          </label>
-
-          <input id="searchText" type="search" class="filter-text" autocomplete="off" data-i18n-placeholder="filterTextPlaceholder" placeholder="Filter these results…" />
-
-          <button id="searchReset" type="button" class="text-btn" data-i18n="resetFilters">Reset filters</button>
+          </button>
 
         </div>
+
+        <div id="searchMore" class="more-panel hidden">
+
+          <div class="more-grid">
+
+            <label class="filter-group">
+
+              <span class="filter-label" data-i18n="searchPeriod">Period</span>
+
+              <select id="periodSelect">
+
+                <option value="any" data-i18n="periodAny">Any time</option>
+
+                <option value="day" data-i18n="periodDay">Past 24 hours</option>
+
+                <option value="week" data-i18n="periodWeek">Past week</option>
+
+                <option value="month" data-i18n="periodMonth">Past month</option>
+
+                <option value="year" data-i18n="periodYear">Past year</option>
+
+                <option value="custom" data-i18n="periodCustom">Custom range</option>
+
+              </select>
+
+            </label>
+
+            <div id="periodCustom" class="period-custom hidden">
+
+              <label class="period-field">
+
+                <span data-i18n="periodFrom">From</span>
+
+                <input type="date" id="periodFrom" />
+
+              </label>
+
+              <label class="period-field">
+
+                <span data-i18n="periodTo">To</span>
+
+                <input type="date" id="periodTo" />
+
+              </label>
+
+            </div>
+
+            <label class="filter-group">
+
+              <span class="filter-label" data-i18n="sortLabel">Sort</span>
+
+              <select id="searchSort">
+
+                <option value="best" data-i18n="sortBest">Best match</option>
+
+                <option value="newest" data-i18n="sortNewest">Newest</option>
+
+                <option value="oldest" data-i18n="sortOldest">Oldest</option>
+
+              </select>
+
+            </label>
+
+            <div class="filter-group">
+
+              <span class="filter-label" data-i18n="showLabel">Show</span>
+
+              <div class="segmented" role="group" aria-label="Filter">
+
+                <button type="button" class="active" data-filter="all" data-i18n="searchFilterAll">All</button>
+
+                <button type="button" data-filter="news" data-i18n="searchNews">News</button>
+
+                <button type="button" data-filter="videos" data-i18n="searchVideos">YouTube videos</button>
+
+              </div>
+
+            </div>
+
+            <div class="filter-group">
+
+              <span class="filter-label" data-i18n="viewLabel">View</span>
+
+              <div class="segmented" role="group" aria-label="View">
+
+                <button type="button" class="active" data-view="list" data-i18n="viewList">List</button>
+
+                <button type="button" data-view="timeline" data-i18n="viewTimeline">Timeline</button>
+
+              </div>
+
+            </div>
+
+            <input id="searchText" type="search" class="filter-text" autocomplete="off" data-i18n-placeholder="filterTextPlaceholder" placeholder="Filter these results…" />
+
+          </div>
+
+          <div class="more-actions">
+
+            <button id="searchReset" type="button" class="text-btn" data-i18n="resetFilters">Reset filters</button>
+
+            <button id="searchExport" type="button" class="export-btn" disabled>
+
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+
+              <span id="searchExportLabel">Export CSV</span>
+
+            </button>
+
+          </div>
+
+        </div>
+
+
+
+        <div id="searchToolbar" class="search-toolbar hidden">
+
+          <span id="searchSummary" class="search-summary"></span>
 
         </div>
 
@@ -557,15 +588,77 @@
 
         </form>
 
-        <div class="alert-meta">
+        <div class="options-bar">
 
-          <span id="alertInterval"></span>
+          <label class="filter-group">
 
-          <button id="alertNotify" type="button" class="text-btn"></button>
+            <span class="filter-label" data-i18n="matchLabel">Match</span>
 
-          <button id="alertCheckAll" type="button" class="text-btn" data-i18n="alertCheckAll">Check all now</button>
+            <select id="alertMatch">
 
-          <button id="alertExport" type="button" class="text-btn">Export CSV</button>
+              <option value="everything" data-i18n="matchEverything">Everything</option>
+
+              <option value="all" data-i18n="matchAll">All words</option>
+
+              <option value="exact" data-i18n="matchExact">Exact name</option>
+
+            </select>
+
+          </label>
+
+          <label class="filter-group">
+
+            <span class="filter-label" data-i18n="sourceLabel">Source</span>
+
+            <select id="alertSource">
+
+              <option value="" data-i18n="allSources">All sources</option>
+
+            </select>
+
+          </label>
+
+          <button id="alertMoreToggle" type="button" class="more-toggle" aria-expanded="false" aria-controls="alertMore">
+
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+
+            <span data-i18n="moreOptions">More options</span>
+
+            <span class="more-count" hidden>0</span>
+
+            <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+
+          </button>
+
+        </div>
+
+        <div id="alertMore" class="more-panel hidden">
+
+          <div class="more-grid">
+
+            <input id="alertText" type="search" class="filter-text" autocomplete="off" data-i18n-placeholder="filterTextPlaceholder" placeholder="Filter these results…" />
+
+          </div>
+
+          <div class="more-actions">
+
+            <span id="alertInterval" class="more-note"></span>
+
+            <button id="alertNotify" type="button" class="text-btn"></button>
+
+            <button id="alertCheckAll" type="button" class="text-btn" data-i18n="alertCheckAll">Check all now</button>
+
+            <button id="alertReset" type="button" class="text-btn" data-i18n="resetFilters">Reset filters</button>
+
+            <button id="alertExport" type="button" class="export-btn" disabled>
+
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+
+              <span id="alertExportLabel">Export CSV</span>
+
+            </button>
+
+          </div>
 
         </div>
 
@@ -582,42 +675,6 @@
             <button id="alertMarkAll" type="button" class="text-btn" data-i18n="alertMarkAllRead">Mark all as read</button>
 
           </div>
-
-          <div class="filter-row" id="alertFilters">
-
-          <div class="filter-group">
-
-            <span class="filter-label" data-i18n="matchLabel">Match</span>
-
-            <div class="segmented" id="alertMatch" role="group" aria-label="Match">
-
-              <button type="button" class="active" data-match="everything" data-i18n="matchEverything">Everything</button>
-
-              <button type="button" data-match="all" data-i18n="matchAll">All words</button>
-
-              <button type="button" data-match="exact" data-i18n="matchExact">Exact name</button>
-
-            </div>
-
-          </div>
-
-          <label class="filter-group">
-
-            <span class="filter-label" data-i18n="sourceLabel">Source</span>
-
-            <select id="alertSource">
-
-              <option value="" data-i18n="allSources">All sources</option>
-
-            </select>
-
-          </label>
-
-          <input id="alertText" type="search" class="filter-text" autocomplete="off" data-i18n-placeholder="filterTextPlaceholder" placeholder="Filter these results…" />
-
-          <button id="alertReset" type="button" class="text-btn" data-i18n="resetFilters">Reset filters</button>
-
-        </div>
 
           <div id="alertFeed" class="alert-feed"></div>
 
@@ -799,11 +856,11 @@
 
     <script src="/export.js?v=20261116-export-v1"></script>
 
-    <script src="/filters.js?v=20261116-match-v1"></script>
+    <script src="/filters.js?v=20261116-menu-v1"></script>
 
-    <script src="/websearch.js?v=20261116-match-v1"></script>
+    <script src="/websearch.js?v=20261116-menu-v1"></script>
 
-    <script src="/alerts.js?v=20261116-match-v1"></script>
+    <script src="/alerts.js?v=20261116-menu-v1"></script>
 
   </body>
 

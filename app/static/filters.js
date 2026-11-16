@@ -109,9 +109,38 @@ window.DoogeeFilters = (() => {
     return valid;
   }
 
+  // The "More options" button that reveals/hides a panel of secondary controls
+  // (`#<prefix>MoreToggle` opens `#<prefix>More`). Collapsed by default; the badge counts active hidden options.
+  function moreMenu(prefix) {
+    const toggle = document.querySelector(`#${prefix}MoreToggle`);
+    const panel = document.querySelector(`#${prefix}More`);
+    const badge = toggle.querySelector(".more-count");
+    const setOpen = (open) => {
+      panel.classList.toggle("hidden", !open);
+      toggle.classList.toggle("open", open);
+      toggle.setAttribute("aria-expanded", String(open));
+    };
+    toggle.addEventListener("click", () => setOpen(panel.classList.contains("hidden")));
+    // Escape closes it again when focus is inside the panel or on the button.
+    [toggle, panel].forEach((node) =>
+      node.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !panel.classList.contains("hidden")) {
+          setOpen(false);
+          toggle.focus();
+        }
+      })
+    );
+    return {
+      setCount(count) {
+        badge.hidden = count === 0;
+        badge.textContent = String(count);
+      },
+    };
+  }
+
   // Wires one filter bar (`#<prefix>Match`, `#<prefix>Source`, `#<prefix>Sort`, `#<prefix>Text`, `#<prefix>Reset`).
   function controls(prefix, onChange, options = {}) {
-    const matchBox = document.querySelector(`#${prefix}Match`);
+    const matchSelect = document.querySelector(`#${prefix}Match`);
     const sourceSelect = document.querySelector(`#${prefix}Source`);
     const sortSelect = document.querySelector(`#${prefix}Sort`);
     const textInput = document.querySelector(`#${prefix}Text`);
@@ -119,14 +148,8 @@ window.DoogeeFilters = (() => {
     const defaultSort = sortSelect ? "best" : "none";
     const state = { match: "everything", source: "", text: "", sort: defaultSort };
 
-    const syncMatch = () =>
-      matchBox.querySelectorAll("[data-match]").forEach((b) => b.classList.toggle("active", b.dataset.match === state.match));
-
-    matchBox.addEventListener("click", (event) => {
-      const button = event.target.closest("[data-match]");
-      if (!button) return;
-      state.match = button.dataset.match;
-      syncMatch();
+    matchSelect.addEventListener("change", () => {
+      state.match = matchSelect.value;
       onChange();
     });
     sourceSelect.addEventListener("change", () => {
@@ -146,7 +169,7 @@ window.DoogeeFilters = (() => {
       textInput.value = "";
       if (sortSelect) sortSelect.value = defaultSort;
       sourceSelect.value = "";
-      syncMatch();
+      matchSelect.value = "everything";
       options.onReset?.();
       onChange();
     });
@@ -172,5 +195,5 @@ window.DoogeeFilters = (() => {
     };
   }
 
-  return { isBest, sourceOf, chip, grouped, ordered, partition, controls };
+  return { isBest, sourceOf, chip, grouped, ordered, partition, controls, moreMenu };
 })();

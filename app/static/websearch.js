@@ -32,9 +32,26 @@
   let searchToken = 0;
 
   // Match level / source / text / sort filters (shared with the Alerts tab).
-  const controls = DoogeeFilters.controls("search", () => lastData && renderResults(), {
-    onReset: () => setTypeFilter("all"),
-  });
+  const controls = DoogeeFilters.controls(
+    "search",
+    () => {
+      updateMoreCount();
+      if (lastData) renderResults();
+    },
+    { onReset: () => setTypeFilter("all") }
+  );
+
+  // Secondary options live behind "More options"; its badge counts the ones currently set.
+  const menu = DoogeeFilters.moreMenu("search");
+  function updateMoreCount() {
+    const active = [
+      controls.state.sort !== "best",
+      controls.state.text.trim() !== "",
+      filter !== "all",
+      periodSelect.value !== "any",
+    ].filter(Boolean).length;
+    menu.setCount(active);
+  }
 
   periodFrom.max = periodTo.max = isoDate(new Date());
 
@@ -94,6 +111,7 @@
   function setTypeFilter(value) {
     filter = value;
     filterButtons.forEach((btn) => btn.classList.toggle("active", btn.dataset.filter === value));
+    updateMoreCount();
   }
   filterButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -111,6 +129,7 @@
 
   // —— Period: changing it re-runs the current search ——
   periodSelect.addEventListener("change", () => {
+    updateMoreCount();
     periodCustom.classList.toggle("hidden", periodSelect.value !== "custom");
     if (periodSelect.value === "custom" && !periodFrom.value && !periodTo.value) return; // wait for dates
     if (lastQuery) runSearch(lastQuery);
@@ -164,6 +183,7 @@
   async function runSearch(query) {
     const token = ++searchToken; // ignore responses from superseded searches
     button.disabled = true;
+    exportButton.disabled = true; // nothing to export until the new results arrive
     hideError();
     toolbar.classList.add("hidden");
     results.innerHTML = skeleton();
@@ -217,6 +237,7 @@
     hideError();
     if (!news.length && !videos.length && Object.keys(errors).length) {
       toolbar.classList.add("hidden");
+      exportButton.disabled = true;
       results.innerHTML = "";
       showError(`${tr("searchError")} ${Object.values(errors).join(" | ")}`);
       return;

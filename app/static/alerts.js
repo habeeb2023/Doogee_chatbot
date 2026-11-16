@@ -7,7 +7,7 @@
   const checkAllButton = document.querySelector("#alertCheckAll");
   const markAllButton = document.querySelector("#alertMarkAll");
   const exportButton = document.querySelector("#alertExport");
-  const exportLabel = exportButton; // the button's own text carries the count
+  const exportLabel = document.querySelector("#alertExportLabel");
   const errorBox = document.querySelector("#alertError");
   const listEl = document.querySelector("#alertList");
   const feedEl = document.querySelector("#alertFeed");
@@ -23,7 +23,16 @@
   const tr = (key, vars) => DoogeeI18n.t(key, lang(), vars);
 
   // Match level / source / text filters (shared with the Web Search tab).
-  const controls = DoogeeFilters.controls("alert", () => render());
+  const controls = DoogeeFilters.controls("alert", () => {
+    updateMoreCount();
+    render();
+  });
+
+  // Everything beyond Match and Source sits behind "More options"; its badge counts active filters there.
+  const menu = DoogeeFilters.moreMenu("alert");
+  function updateMoreCount() {
+    menu.setCount(controls.state.text.trim() ? 1 : 0);
+  }
 
   let alerts = [];
   let items = [];
