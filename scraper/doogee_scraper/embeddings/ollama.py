@@ -10,11 +10,14 @@ class OllamaEmbedder:
         self.timeout_seconds = timeout_seconds
 
     def embed(self, text: str) -> list[float]:
-        response = requests.post(
-            f"{self.base_url}/api/embeddings",
-            json={"model": self.model, "prompt": text},
-            timeout=self.timeout_seconds,
-        )
+        # Ollama is a local service: never route it through HTTP(S)_PROXY.
+        with requests.Session() as session:
+            session.trust_env = False
+            response = session.post(
+                f"{self.base_url}/api/embeddings",
+                json={"model": self.model, "prompt": text},
+                timeout=self.timeout_seconds,
+            )
         response.raise_for_status()
         payload = response.json()
         embedding = payload.get("embedding")

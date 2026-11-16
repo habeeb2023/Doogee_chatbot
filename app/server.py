@@ -8,7 +8,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from scraper.doogee_scraper.prompts import (
     product_search_system_prompt,
@@ -25,6 +25,7 @@ from scraper.doogee_scraper.retrieval.products import (
 )
 from scraper.doogee_scraper.retrieval.support import is_support_question
 from scraper.doogee_scraper.llm.ollama import OllamaChatClient
+from scraper.doogee_scraper.websearch import web_search
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -48,6 +49,9 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = unquote(self.path.split("?", 1)[0])
+        if path == "/api/websearch":
+            self._handle_web_search()
+            return
         if path == "/api/health":
             self._send_json(
                 {
@@ -205,6 +209,30 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
                 {"error": f"Unable to answer right now: {exc}"},
                 status=HTTPStatus.INTERNAL_SERVER_ERROR,
             )
+
+    def _handle_web_search(self) -> None:
+        params = parse_qs(urlsplit(self.path).query)
+        query = (params.get("q") or [""])[0].strip()
+        if not query:
+            self._send_json({"error": "Search keywords are required."}, status=HTTPStatus.BAD_REQUEST)
+            return
+        language = normalize_language((params.get("lang") or [None])[0], query)
+        try:
+            period = (params.get("period") or ["any"])[0]
+            if period not in {"any", "day", "week", "month", "year", "custom"}:
+                period = "any"
+            self._send_json(
+                web_search(
+                    query,
+                    language=language,
+                    limit=clamp_int((params.get("limit") or [8])[0], 1, 50, 8),
+                    period=period,
+                    date_from=(params.get("from") or [None])[0],
+                    date_to=(params.get("to") or [None])[0],
+                )
+            )
+        except Exception as exc:
+            self._send_json({"error": f"Web search failed: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def log_message(self, format: str, *args: Any) -> None:
         print(f"[web] {self.address_string()} - {format % args}")

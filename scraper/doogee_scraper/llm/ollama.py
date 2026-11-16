@@ -29,19 +29,22 @@ class OllamaChatClient:
         )
 
     def chat_messages(self, messages: list[dict[str, str]]) -> str:
-        response = requests.post(
-            f"{self.base_url}/api/chat",
-            json={
-                "model": self.model,
-                "stream": False,
-                "messages": messages,
-                "options": {
-                    "temperature": self.temperature,
-                    "top_p": self.top_p,
+        # Ollama is a local service: never route it through HTTP(S)_PROXY.
+        with requests.Session() as session:
+            session.trust_env = False
+            response = session.post(
+                f"{self.base_url}/api/chat",
+                json={
+                    "model": self.model,
+                    "stream": False,
+                    "messages": messages,
+                    "options": {
+                        "temperature": self.temperature,
+                        "top_p": self.top_p,
+                    },
                 },
-            },
-            timeout=self.timeout_seconds,
-        )
+                timeout=self.timeout_seconds,
+            )
         response.raise_for_status()
         message = response.json().get("message", {})
         content = message.get("content", "")

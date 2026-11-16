@@ -1,0 +1,421 @@
+(() => {
+  const chatPanel = document.querySelector("#chatPanel");
+  const searchPanel = document.querySelector("#searchPanel");
+  const tabs = document.querySelectorAll(".side-tab");
+  const form = document.querySelector("#searchForm");
+  const input = document.querySelector("#searchInput");
+  const clearButton = document.querySelector("#searchClear");
+  const button = document.querySelector("#searchButton");
+  const errorBox = document.querySelector("#searchStatus");
+  const results = document.querySelector("#searchResults");
+  const toolbar = document.querySelector("#searchToolbar");
+  const summary = document.querySelector("#searchSummary");
+  const filterButtons = document.querySelectorAll("[data-filter]");
+  const viewButtons = document.querySelectorAll("[data-view]");
+  const periodSelect = document.querySelector("#periodSelect");
+  const periodCustom = document.querySelector("#periodCustom");
+  const periodFrom = document.querySelector("#periodFrom");
+  const periodTo = document.querySelector("#periodTo");
+  const languageSelect = document.querySelector("#searchLanguageSelect");
+  const mainLanguageSelect = document.querySelector("#languageSelect");
+
+  const LOCALES = { en: "en", zh: "zh-CN", de: "de", fr: "fr" };
+  const lang = () => DoogeeI18n.loadLanguage();
+  const tr = (key, vars) => DoogeeI18n.t(key, lang(), vars);
+
+  let lastData = null;
+  let lastQuery = "";
+  let filter = "all";
+  let view = "list";
+  let searchToken = 0;
+
+  periodFrom.max = periodTo.max = isoDate(new Date());
+
+  // —— Language: keep in sync with the chat tab's picker ——
+  const syncLanguage = () => {
+    if (languageSelect) languageSelect.value = lang();
+  };
+  syncLanguage();
+  languageSelect?.addEventListener("change", () => {
+    if (!mainLanguageSelect) return;
+    mainLanguageSelect.value = languageSelect.value;
+    mainLanguageSelect.dispatchEvent(new Event("change"));
+    if (lastData) renderResults();
+  });
+  mainLanguageSelect?.addEventListener("change", () => {
+    setTimeout(() => {
+      syncLanguage();
+      if (lastData) renderResults();
+    }, 0);
+  });
+
+  // —— Side tabs ——
+  tabs.forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const showSearch = tab.dataset.tab === "search";
+      chatPanel.classList.toggle("hidden", showSearch);
+      searchPanel.classList.toggle("hidden", !showSearch);
+      tabs.forEach((other) => {
+        const active = other === tab;
+        other.classList.toggle("active", active);
+        other.setAttribute("aria-pressed", String(active));
+      });
+      if (showSearch) {
+        syncLanguage();
+        input.focus();
+      }
+    });
+  });
+
+  // —— Input helpers ——
+  input.addEventListener("input", () => {
+    clearButton.hidden = !input.value;
+  });
+  clearButton.addEventListener("click", () => {
+    input.value = "";
+    clearButton.hidden = true;
+    input.focus();
+  });
+  document.querySelectorAll("[data-search]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      input.value = chip.dataset.search;
+      clearButton.hidden = false;
+      form.requestSubmit();
+    });
+  });
+  filterButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      filter = btn.dataset.filter;
+      filterButtons.forEach((other) => other.classList.toggle("active", other === btn));
+      if (lastData) renderResults();
+    });
+  });
+  viewButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      view = btn.dataset.view;
+      viewButtons.forEach((other) => other.classList.toggle("active", other === btn));
+      if (lastData) renderResults();
+    });
+  });
+
+  // —— Period: changing it re-runs the current search ——
+  periodSelect.addEventListener("change", () => {
+    periodCustom.classList.toggle("hidden", periodSelect.value !== "custom");
+    if (periodSelect.value === "custom" && !periodFrom.value && !periodTo.value) return; // wait for dates
+    if (lastQuery) runSearch(lastQuery);
+  });
+  [periodFrom, periodTo].forEach((field) => {
+    field.addEventListener("change", () => {
+      if (lastQuery && (periodFrom.value || periodTo.value)) runSearch(lastQuery);
+    });
+  });
+
+  // —— Search ——
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const query = input.value.trim();
+    if (query) runSearch(query);
+  });
+
+  async function runSearch(query) {
+    const token = ++searchToken; // ignore responses from superseded searches
+    button.disabled = true;
+    hideError();
+    toolbar.classList.add("hidden");
+    results.innerHTML = skeleton();
+
+    try {
+      const params = new URLSearchParams({ q: query, lang: lang(), limit: "30", period: periodSelect.value });
+      if (periodSelect.value === "custom") {
+        if (periodFrom.value) params.set("from", periodFrom.value);
+        if (periodTo.value) params.set("to", periodTo.value);
+      }
+      const response = await fetch(`/api/websearch?${params}`);
+      const raw = await response.text();
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        // An HTML page came back: the running server predates the search feature.
+        throw new Error(response.status === 404 ? tr("searchRestart") : `HTTP ${response.status}`);
+      }
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      if (token !== searchToken) return;
+      lastData = data;
+      lastQuery = query;
+      renderResults();
+    } catch (error) {
+      if (token !== searchToken) return;
+      results.innerHTML = "";
+      showError(`${tr("searchError")} ${error.message}`);
+    } finally {
+      if (token === searchToken) button.disabled = false;
+    }
+  }
+
+  function showError(message) {
+    errorBox.textContent = message;
+    errorBox.classList.remove("hidden");
+  }
+
+  function hideError() {
+    errorBox.classList.add("hidden");
+    errorBox.textContent = "";
+  }
+
+  // —— Rendering ——
+  function renderResults() {
+    const news = lastData.news || [];
+    const videos = lastData.videos || [];
+    const errors = lastData.errors || {};
+
+    hideError();
+    if (!news.length && !videos.length && Object.keys(errors).length) {
+      toolbar.classList.add("hidden");
+      results.innerHTML = "";
+      showError(`${tr("searchError")} ${Object.values(errors).join(" | ")}`);
+      return;
+    }
+
+    toolbar.classList.remove("hidden");
+    summary.textContent = tr("searchResultsFor", { count: news.length + videos.length, query: lastQuery });
+
+    if (view === "timeline") {
+      results.innerHTML = renderTimeline(news, videos, errors);
+      bindTimelineBars();
+    } else {
+      const parts = [];
+      if (filter !== "videos") parts.push(section(tr("searchNews"), newsIcon, news, newsRows, errors.news));
+      if (filter !== "news") parts.push(section(tr("searchVideos"), videoIcon, videos, videoGrid, errors.videos));
+      results.innerHTML = parts.join("");
+    }
+    results.scrollTop = 0;
+  }
+
+  function section(title, icon, items, renderBody, error) {
+    let body;
+    if (items.length) {
+      body = renderBody(items);
+    } else if (error) {
+      body = `<p class="muted">${esc(tr("searchSectionError"))} ${esc(error)}</p>`;
+    } else {
+      body = `<p class="muted">${esc(tr("searchNoResults"))}</p>`;
+    }
+    return `<section class="result-section">
+      <div class="section-head"><h2>${icon}<span>${esc(title)}</span></h2><span class="tag orange">${items.length}</span></div>
+      ${body}
+    </section>`;
+  }
+
+  function newsRows(items) {
+    return `<div class="news-list">${items
+      .map((item) => {
+        const initial = esc((item.source || item.title || "?").trim().charAt(0).toUpperCase());
+        const meta = [item.source, item.published].filter(Boolean).map(esc).join(" · ");
+        return `<a class="news-row" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
+          <span class="news-badge" aria-hidden="true">${initial}</span>
+          <span class="news-text"><span class="news-title">${esc(item.title)}</span><span class="news-meta">${meta}</span></span>
+          <svg class="news-open" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>`;
+      })
+      .join("")}</div>`;
+  }
+
+  function videoGrid(items) {
+    return `<div class="video-grid">${items
+      .map((item) => {
+        const meta = [item.views, item.published].filter(Boolean).map(esc).join(" · ");
+        const duration = item.duration ? `<span class="duration">${esc(item.duration)}</span>` : "";
+        return `<a class="video-tile" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
+          <span class="thumb"><img src="${safeUrl(item.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" />${duration}</span>
+          <span class="video-title">${esc(item.title)}</span>
+          <span class="video-channel">${esc(item.channel)}</span>
+          <span class="video-meta">${meta}</span>
+        </a>`;
+      })
+      .join("")}</div>`;
+  }
+
+  // —— Timeline: mentions over time, bucketed by day / month / year ——
+  function renderTimeline(news, videos, errors) {
+    const items = [];
+    if (filter !== "videos") news.forEach((item) => items.push({ ...item, type: "news" }));
+    if (filter !== "news") videos.forEach((item) => items.push({ ...item, type: "video" }));
+
+    const dated = items.filter((item) => item.date).sort((a, b) => b.date.localeCompare(a.date));
+    const undated = items.filter((item) => !item.date);
+    if (!dated.length && !undated.length) {
+      const reason = Object.values(errors)[0];
+      return `<p class="muted">${esc(reason ? `${tr("searchSectionError")} ${reason}` : tr("searchNoResults"))}</p>`;
+    }
+
+    const parts = [];
+    if (dated.length) {
+      const newest = dated[0].date;
+      const oldest = dated[dated.length - 1].date;
+      const spanDays = (Date.parse(newest) - Date.parse(oldest)) / 86400000;
+      const grain = spanDays <= 31 ? "day" : spanDays <= 800 ? "month" : "year";
+
+      const buckets = new Map(); // key -> items, oldest first (empty buckets kept so gaps show)
+      bucketKeys(oldest, newest, grain).forEach((key) => buckets.set(key, []));
+      dated.forEach((item) => buckets.get(bucketKey(item.date, grain))?.push(item));
+
+      parts.push(chart(buckets, grain));
+      [...buckets.entries()].reverse().forEach(([key, group]) => {
+        if (group.length) parts.push(timelineGroup(key, group, grain));
+      });
+    }
+    if (undated.length) {
+      parts.push(
+        `<section class="tl-group"><h3>${esc(tr("timelineUnknown"))} <span class="tag orange">${undated.length}</span></h3><div class="tl-items">${undated
+          .map(timelineItem)
+          .join("")}</div></section>`
+      );
+    }
+    if (items.some((item) => item.type === "video")) {
+      parts.push(`<p class="tl-note">${esc(tr("timelineApprox"))}</p>`);
+    }
+    return `<div class="timeline">${parts.join("")}</div>`;
+  }
+
+  function chart(buckets, grain) {
+    const entries = [...buckets.entries()];
+    const counts = entries.map(([, group]) => ({
+      news: group.filter((item) => item.type === "news").length,
+      videos: group.filter((item) => item.type === "video").length,
+    }));
+    const peak = Math.max(1, ...counts.map((c) => c.news + c.videos));
+    const labelEvery = Math.ceil(entries.length / 8);
+
+    const columns = entries
+      .map(([key], index) => {
+        const { news, videos } = counts[index];
+        const total = news + videos;
+        const tip = tr("timelineTip", { label: bucketLabel(key, grain, "long"), news, videos });
+        const label = index % labelEvery === 0 || index === entries.length - 1 ? bucketLabel(key, grain, "short") : "";
+        return `<button type="button" class="tl-col${total ? "" : " empty"}" data-bucket="${esc(key)}" title="${esc(tip)}" aria-label="${esc(tip)}" ${total ? "" : "disabled"}>
+          <span class="tl-count">${total || ""}</span>
+          <span class="tl-bar">
+            <span class="tl-seg video" style="height:${(videos / peak) * 100}%"></span>
+            <span class="tl-seg news" style="height:${(news / peak) * 100}%"></span>
+          </span>
+          <span class="tl-label">${esc(label)}</span>
+        </button>`;
+      })
+      .join("");
+
+    return `<section class="tl-chart">
+      <div class="section-head">
+        <h2>${esc(tr("timelineChartTitle"))}</h2>
+        <span class="tl-legend"><i class="dot news"></i>${esc(tr("timelineNews"))} <i class="dot video"></i>${esc(tr("timelineVideo"))}</span>
+      </div>
+      <div class="tl-columns" style="--cols:${entries.length}">${columns}</div>
+    </section>`;
+  }
+
+  function timelineGroup(key, group, grain) {
+    return `<section class="tl-group" id="tl-${esc(key)}">
+      <h3>${esc(bucketLabel(key, grain, "long"))} <span class="tag orange">${group.length}</span></h3>
+      <div class="tl-items">${group.map(timelineItem).join("")}</div>
+    </section>`;
+  }
+
+  function timelineItem(item) {
+    const isNews = item.type === "news";
+    const meta = (isNews ? [item.source, item.published] : [item.channel, item.published])
+      .filter(Boolean)
+      .map(esc)
+      .join(" · ");
+    return `<a class="tl-item" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
+      <span class="tl-dot ${item.type}" aria-hidden="true"></span>
+      <span class="tl-chip ${item.type}">${esc(tr(isNews ? "timelineNews" : "timelineVideo"))}</span>
+      <span class="tl-text"><span class="tl-title">${esc(item.title)}</span><span class="tl-meta">${meta}</span></span>
+    </a>`;
+  }
+
+  function bindTimelineBars() {
+    results.querySelectorAll(".tl-col:not(.empty)").forEach((col) => {
+      col.addEventListener("click", () => {
+        document.getElementById(`tl-${col.dataset.bucket}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+  }
+
+  function bucketKey(isoDay, grain) {
+    return grain === "day" ? isoDay : grain === "month" ? isoDay.slice(0, 7) : isoDay.slice(0, 4);
+  }
+
+  function bucketKeys(oldest, newest, grain) {
+    const keys = [];
+    const end = bucketKey(newest, grain);
+    let [year, month, day] = oldest.split("-").map(Number);
+    for (let guard = 0; guard < 400; guard += 1) {
+      const key =
+        grain === "day"
+          ? isoDate(new Date(year, month - 1, day))
+          : grain === "month"
+            ? `${year}-${String(month).padStart(2, "0")}`
+            : String(year);
+      keys.push(key);
+      if (key >= end) break;
+      if (grain === "day") day += 1;
+      else if (grain === "month") month += 1;
+      else year += 1;
+      if (grain === "month" && month > 12) {
+        month = 1;
+        year += 1;
+      }
+    }
+    return keys;
+  }
+
+  function bucketLabel(key, grain, size) {
+    const locale = LOCALES[lang()] || "en";
+    if (grain === "year") return key;
+    const [year, month, day] = key.split("-").map(Number);
+    const date = new Date(year, month - 1, day || 1);
+    const options =
+      grain === "month"
+        ? size === "long"
+          ? { month: "long", year: "numeric" }
+          : { month: "short", year: "2-digit" }
+        : size === "long"
+          ? { day: "numeric", month: "long", year: "numeric" }
+          : { day: "numeric", month: "short" };
+    return new Intl.DateTimeFormat(locale, options).format(date);
+  }
+
+  function isoDate(date) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  function skeleton() {
+    const rows = Array.from({ length: 4 }, () => '<div class="skeleton-row"></div>').join("");
+    const tiles = Array.from({ length: 3 }, () => '<div class="skeleton-tile"></div>').join("");
+    return `<div class="skeleton"><div class="news-list">${rows}</div><div class="video-grid">${tiles}</div></div>`;
+  }
+
+  const newsIcon =
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8z"/></svg>';
+  const videoIcon =
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>';
+
+  function safeUrl(value) {
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" || url.protocol === "http:" ? esc(url.href) : "#";
+    } catch {
+      return "#";
+    }
+  }
+
+  function esc(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
+  }
+})();
