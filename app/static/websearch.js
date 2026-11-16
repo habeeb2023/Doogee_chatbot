@@ -12,6 +12,7 @@
   const summary = document.querySelector("#searchSummary");
   const filterButtons = document.querySelectorAll("[data-filter]");
   const viewButtons = document.querySelectorAll("[data-view]");
+  const exportButton = document.querySelector("#searchExport");
   const periodSelect = document.querySelector("#periodSelect");
   const periodCustom = document.querySelector("#periodCustom");
   const periodFrom = document.querySelector("#periodFrom");
@@ -111,6 +112,28 @@
     });
   });
 
+  // —— Export: everything the current search found, regardless of the List/Timeline view or filter ——
+  exportButton.addEventListener("click", async () => {
+    if (!lastData) return;
+    exportButton.disabled = true;
+    try {
+      await DoogeeExport.download(
+        fetch("/api/export/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: lastQuery, news: lastData.news || [], videos: lastData.videos || [] }),
+        }),
+        "doogee-search.csv"
+      );
+    } catch (error) {
+      showError(`${tr("exportFailed")} ${error.status === 404 ? tr("searchRestart") : error.message}`);
+    } finally {
+      exportButton.disabled = !hasResults();
+    }
+  });
+
+  const hasResults = () => Boolean(lastData && ((lastData.news || []).length || (lastData.videos || []).length));
+
   // —— Search ——
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -179,6 +202,7 @@
     }
 
     toolbar.classList.remove("hidden");
+    exportButton.disabled = !hasResults();
     summary.textContent = tr("searchResultsFor", { count: news.length + videos.length, query: lastQuery });
 
     if (view === "timeline") {

@@ -6,6 +6,7 @@
   const notifyButton = document.querySelector("#alertNotify");
   const checkAllButton = document.querySelector("#alertCheckAll");
   const markAllButton = document.querySelector("#alertMarkAll");
+  const exportButton = document.querySelector("#alertExport");
   const errorBox = document.querySelector("#alertError");
   const listEl = document.querySelector("#alertList");
   const feedEl = document.querySelector("#alertFeed");
@@ -105,6 +106,19 @@
       kickFastPolling();
     } catch (error) {
       showError(error.message);
+    }
+  });
+
+  // Export every stored item (including ones already read and the baseline); filtered if an alert is selected.
+  exportButton.addEventListener("click", async () => {
+    exportButton.disabled = true;
+    try {
+      const query = selectedId === null ? "" : `?alert_id=${selectedId}`;
+      await DoogeeExport.download(fetch(`/api/alerts/export.csv${query}`), "doogee-alerts.csv");
+    } catch (error) {
+      showError(`${tr("exportFailed")} ${error.status === 404 ? tr("searchRestart") : error.message}`);
+    } finally {
+      exportButton.disabled = !alerts.length;
     }
   });
 
@@ -240,6 +254,9 @@
         : "";
     markAllButton.hidden = !visible.some((item) => !item.seen);
     checkAllButton.disabled = !alerts.length;
+    exportButton.disabled = !alerts.length;
+    const scope = selectedId === null ? tr("alertAllFilter") : alerts.find((a) => a.id === selectedId)?.keyword ?? "";
+    exportButton.title = `${tr("exportCsv")} — ${scope}`;
   }
 
   function alertCard(alert) {

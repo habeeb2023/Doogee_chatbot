@@ -229,6 +229,32 @@ class AlertStore:
             for row in rows
         ]
 
+    def list_export_items(self, alert_id: int | None = None) -> list[dict[str, Any]]:
+        """Every stored item for export, including the baseline ones the feed hides."""
+        query = "SELECT i.*, a.keyword FROM alert_items i JOIN alerts a ON a.id = i.alert_id"
+        params: list[Any] = []
+        if alert_id is not None:
+            query += " WHERE i.alert_id = ?"
+            params.append(alert_id)
+        query += " ORDER BY a.keyword COLLATE NOCASE, i.baseline, i.id DESC"
+        with closing(self._connect()) as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [
+            {
+                "keyword": row["keyword"],
+                "kind": row["kind"],
+                "url": row["url"],
+                "title": row["title"],
+                "source": row["source"],
+                "published": row["published"],
+                "duration": row["duration"],
+                "found_at": row["found_at"],
+                "seen": bool(row["seen"]),
+                "baseline": bool(row["baseline"]),
+            }
+            for row in rows
+        ]
+
     def mark_seen(self, alert_id: int | None = None, item_ids: list[int] | None = None) -> int:
         with closing(self._connect()) as conn:
             if item_ids:

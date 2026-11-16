@@ -27,6 +27,7 @@ from scraper.doogee_scraper.retrieval.support import is_support_question
 from scraper.doogee_scraper.llm.ollama import OllamaChatClient
 from scraper.doogee_scraper.websearch import web_search
 from scraper.doogee_scraper.alerts import AlertError, AlertMonitor, AlertStore
+from scraper.doogee_scraper.exporting import alert_rows, rows_to_csv, safe_filename, search_rows
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -56,6 +57,9 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
         path = unquote(self.path.split("?", 1)[0])
         if path == "/api/websearch":
             self._handle_web_search()
+            return
+        if path == "/api/alerts/export.csv":
+            self._handle_alerts_export()
             return
         if path in {"/api/alerts", "/api/alerts/items"}:
             self._handle_alerts_get(path)
@@ -87,6 +91,9 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if self.path.startswith("/api/alerts"):
             self._handle_alerts_post()
+            return
+        if self.path == "/api/export/search":
+            self._handle_search_export()
             return
         if self.path != "/api/ask":
             self.send_error(HTTPStatus.NOT_FOUND, "Endpoint not found")
@@ -244,6 +251,45 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
             )
         except Exception as exc:
             self._send_json({"error": f"Web search failed: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _handle_alerts_export(self) -> None:
+        store = self.alert_store
+        if store is None:
+            self._send_json({"error": "Alerts are not available."}, status=HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        raw_alert = (parse_qs(urlsplit(self.path).query).get("alert_id") or [""])[0]
+        alert_id = int(raw_alert) if raw_alert.isdigit() else None
+        label = ""
+        if alert_id is not None:
+            alert = store.get_alert(alert_id)
+            if alert is None:
+                self._send_json({"error": "Alert not found."}, status=HTTPStatus.NOT_FOUND)
+                return
+            label = alert["keyword"]
+        data = rows_to_csv(alert_rows(store.list_export_items(alert_id)))
+        self._send_csv(data, safe_filename("doogee-alerts", label))
+
+    def _handle_search_export(self) -> None:
+        try:
+            payload = self._read_json()
+            query = " ".join(str(payload.get("query") or "").split())[:200]
+
+            def dict_list(value: Any) -> list[dict[str, Any]]:
+                return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
+
+            data = rows_to_csv(search_rows(query, dict_list(payload.get("news")), dict_list(payload.get("videos"))))
+            self._send_csv(data, safe_filename("doogee-search", query))
+        except Exception as exc:
+            self._send_json({"error": f"Export failed: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+
+    def _send_csv(self, data: bytes, filename: str) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _handle_alerts_get(self, path: str) -> None:
         store, monitor = self.alert_store, self.alert_monitor
