@@ -74,7 +74,12 @@
   });
 
   // —— Side tabs ——
-  const panels = { chat: chatPanel, search: searchPanel, alerts: document.querySelector("#alertsPanel") };
+  const panels = {
+    chat: chatPanel,
+    search: searchPanel,
+    alerts: document.querySelector("#alertsPanel"),
+    reviews: document.querySelector("#reviewsPanel"),
+  };
   tabs.forEach((tab) => {
     tab.addEventListener("click", () => {
       const name = tab.dataset.tab;

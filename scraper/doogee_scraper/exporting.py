@@ -27,6 +27,7 @@ COLUMNS = [
     "relevance",  # 0-100 closeness score (higher = closer to the keyword)
     "found_at",   # when the search ran / when the alert first saw the item (UTC)
     "status",     # alerts only: "new", "read" or "baseline" (already existed when the alert was created)
+    "rating",     # reviews only: star rating (0-5) when the title states one
 ]
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -98,6 +99,27 @@ def search_rows(
             }
         )
     return rows
+
+
+def review_rows(query: str, reviews: Iterable[dict[str, Any]], found_at: str | None = None) -> list[dict[str, Any]]:
+    found_at = found_at or _utc_now()
+    return [
+        {
+            "origin": "reviews",
+            "keyword": query,
+            "type": "review",
+            "title": item.get("title"),
+            "source": item.get("source"),  # the review platform
+            "url": item.get("url"),
+            "published": item.get("published"),
+            "date": item.get("date"),
+            "match": item.get("match"),
+            "relevance": item.get("score"),
+            "found_at": found_at,
+            "rating": item.get("rating"),
+        }
+        for item in reviews or []
+    ]
 
 
 def alert_rows(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:

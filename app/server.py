@@ -27,7 +27,8 @@ from scraper.doogee_scraper.retrieval.support import is_support_question
 from scraper.doogee_scraper.llm.ollama import OllamaChatClient
 from scraper.doogee_scraper.websearch import web_search
 from scraper.doogee_scraper.alerts import AlertError, AlertMonitor, AlertStore
-from scraper.doogee_scraper.exporting import alert_rows, rows_to_csv, safe_filename, search_rows
+from scraper.doogee_scraper.exporting import alert_rows, review_rows, rows_to_csv, safe_filename, search_rows
+from scraper.doogee_scraper.reviews import PLATFORMS as REVIEW_PLATFORMS, search_reviews
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -57,6 +58,9 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
         path = unquote(self.path.split("?", 1)[0])
         if path == "/api/websearch":
             self._handle_web_search()
+            return
+        if path == "/api/reviews":
+            self._handle_reviews()
             return
         if path in {"/api/alerts", "/api/alerts/items"}:
             self._handle_alerts_get(path)
@@ -91,6 +95,9 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/export/search":
             self._handle_search_export()
+            return
+        if self.path == "/api/export/reviews":
+            self._handle_reviews_export()
             return
         if self.path != "/api/ask":
             self.send_error(HTTPStatus.NOT_FOUND, "Endpoint not found")
@@ -248,6 +255,42 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
             )
         except Exception as exc:
             self._send_json({"error": f"Web search failed: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _handle_reviews(self) -> None:
+        params = parse_qs(urlsplit(self.path).query)
+        query = (params.get("q") or [""])[0].strip()
+        if not query:
+            self._send_json({"error": "Search keywords are required."}, status=HTTPStatus.BAD_REQUEST)
+            return
+        language = normalize_language((params.get("lang") or [None])[0], query)
+        period = (params.get("period") or ["any"])[0]
+        if period not in {"any", "day", "week", "month", "year", "custom"}:
+            period = "any"
+        platforms = [key for key in (params.get("platforms") or [""])[0].split(",") if key in REVIEW_PLATFORMS]
+        try:
+            self._send_json(
+                search_reviews(
+                    query,
+                    language=language,
+                    limit=clamp_int((params.get("limit") or [10])[0], 1, 30, 10),
+                    period=period,
+                    date_from=(params.get("from") or [None])[0],
+                    date_to=(params.get("to") or [None])[0],
+                    platforms=platforms or None,
+                )
+            )
+        except Exception as exc:
+            self._send_json({"error": f"Review search failed: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _handle_reviews_export(self) -> None:
+        try:
+            payload = self._read_json()
+            query = " ".join(str(payload.get("query") or "").split())[:200]
+            raw = payload.get("reviews")
+            reviews = [entry for entry in raw if isinstance(entry, dict)] if isinstance(raw, list) else []
+            self._send_csv(rows_to_csv(review_rows(query, reviews)), safe_filename("doogee-reviews", query))
+        except Exception as exc:
+            self._send_json({"error": f"Export failed: {exc}"}, status=HTTPStatus.BAD_REQUEST)
 
     def _handle_search_export(self) -> None:
         try:

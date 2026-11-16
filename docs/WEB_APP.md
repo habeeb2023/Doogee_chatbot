@@ -64,3 +64,11 @@ If the page loads but answers fail:
 ```powershell
 python -m scraper.doogee_scraper.cli ask "Which Doogee phone has the biggest battery?" --chat-model llama3.2
 ```
+
+## Reviews Tab
+
+The Reviews tab (`/api/reviews`) finds review pages for a keyword on Trustpilot, Yelp, Google Play, Amazon, Reddit and Best Buy. It needs no API keys: each site is queried through Google News search with a `site:` filter (see `scraper/doogee_scraper/reviews.py`).
+
+- Results are links to review pages, not copied review text. A star rating is shown only when the page title states one.
+- Match, Site, Period, Rating, Sort and text filters work like the other tabs, and Export CSV saves exactly what the filters leave visible.
+- Direct Trustpilot/Reddit requests are blocked, and Google Maps/Yelp business reviews need official API keys, so this tab does not include them.

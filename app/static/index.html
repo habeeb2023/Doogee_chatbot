@@ -60,6 +60,14 @@
 
       </button>
 
+      <button type="button" class="side-tab" data-tab="reviews" aria-pressed="false">
+
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+
+        <span data-i18n="tabReviews">Reviews</span>
+
+      </button>
+
     </nav>
 
 
@@ -686,6 +694,266 @@
 
 
 
+    <div class="chat-app search-app hidden" id="reviewsPanel">
+
+      <header class="header">
+
+        <div class="header-left">
+
+          <div class="logo-mark" aria-hidden="true">
+
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+
+            </svg>
+
+          </div>
+
+          <div class="header-brand">
+
+            <span class="logo">DOOGEE</span>
+
+            <span class="logo-sub" data-i18n="reviewsSubtitle">Reviews from popular sites</span>
+
+          </div>
+
+        </div>
+
+        <div class="header-right">
+
+          <label class="language-select">
+
+            <span class="sr-only" data-i18n="languageLabel">Language</span>
+
+            <select id="reviewsLanguageSelect" aria-label="Language">
+
+              <option value="en">English</option>
+
+              <option value="zh">简体中文</option>
+
+              <option value="de">Deutsch</option>
+
+              <option value="fr">Français</option>
+
+            </select>
+
+          </label>
+
+        </div>
+
+      </header>
+
+
+
+      <main class="search-main">
+
+        <form id="reviewsForm" class="search-bar" role="search">
+
+          <div class="search-field">
+
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+
+            <input id="reviewsInput" type="text" autocomplete="off" data-i18n-placeholder="reviewsPlaceholder" placeholder="Product or business, e.g. Doogee S200" />
+
+            <button id="reviewsClear" class="search-clear" type="button" data-i18n-label="searchClear" aria-label="Clear" hidden>×</button>
+
+          </div>
+
+          <button id="reviewsButton" class="search-submit" type="submit" data-i18n="reviewsButton">Find reviews</button>
+
+        </form>
+
+        <div class="search-suggest">
+
+          <span data-i18n="searchTry">Try:</span>
+
+          <button type="button" data-review="Doogee S200">Doogee S200</button>
+
+          <button type="button" data-review="Doogee V Max">Doogee V Max</button>
+
+          <button type="button" data-review="Doogee">Doogee</button>
+
+        </div>
+
+        <div class="options-bar">
+
+          <label class="filter-group">
+
+            <span class="filter-label" data-i18n="matchLabel">Match</span>
+
+            <select id="reviewsMatch">
+
+              <option value="everything" data-i18n="matchEverything">Everything</option>
+
+              <option value="all" data-i18n="matchAll">All words</option>
+
+              <option value="exact" data-i18n="matchExact">Exact name</option>
+
+            </select>
+
+          </label>
+
+          <label class="filter-group">
+
+            <span class="filter-label" data-i18n="reviewsSiteLabel">Site</span>
+
+            <select id="reviewsSource">
+
+              <option value="" data-i18n="allSites">All sites</option>
+
+            </select>
+
+          </label>
+
+          <button id="reviewsMoreToggle" type="button" class="more-toggle" aria-expanded="false" aria-controls="reviewsMore">
+
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+
+            <span data-i18n="moreOptions">More options</span>
+
+            <span class="more-count" hidden>0</span>
+
+            <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+
+          </button>
+
+        </div>
+
+        <div id="reviewsMore" class="more-panel hidden">
+
+          <div class="more-grid">
+
+            <label class="filter-group">
+
+              <span class="filter-label" data-i18n="searchPeriod">Period</span>
+
+              <select id="reviewsPeriod">
+
+                <option value="any" data-i18n="periodAny">Any time</option>
+
+                <option value="day" data-i18n="periodDay">Past 24 hours</option>
+
+                <option value="week" data-i18n="periodWeek">Past week</option>
+
+                <option value="month" data-i18n="periodMonth">Past month</option>
+
+                <option value="year" data-i18n="periodYear">Past year</option>
+
+                <option value="custom" data-i18n="periodCustom">Custom range</option>
+
+              </select>
+
+            </label>
+
+            <div id="reviewsPeriodCustom" class="period-custom hidden">
+
+              <label class="period-field">
+
+                <span data-i18n="periodFrom">From</span>
+
+                <input type="date" id="reviewsFrom" />
+
+              </label>
+
+              <label class="period-field">
+
+                <span data-i18n="periodTo">To</span>
+
+                <input type="date" id="reviewsTo" />
+
+              </label>
+
+            </div>
+
+            <label class="filter-group">
+
+              <span class="filter-label" data-i18n="ratingLabel">Rating</span>
+
+              <select id="reviewsRating">
+
+                <option value="any" data-i18n="ratingAny">Any rating</option>
+
+                <option value="4" data-i18n="ratingHigh">4 stars and up</option>
+
+                <option value="3" data-i18n="ratingMid">3 stars and up</option>
+
+                <option value="low" data-i18n="ratingLow">2 stars and below</option>
+
+              </select>
+
+            </label>
+
+            <label class="filter-group">
+
+              <span class="filter-label" data-i18n="sortLabel">Sort</span>
+
+              <select id="reviewsSort">
+
+                <option value="best" data-i18n="sortBest">Best match</option>
+
+                <option value="newest" data-i18n="sortNewest">Newest</option>
+
+                <option value="oldest" data-i18n="sortOldest">Oldest</option>
+
+              </select>
+
+            </label>
+
+            <input id="reviewsText" type="search" class="filter-text" autocomplete="off" data-i18n-placeholder="filterTextPlaceholder" placeholder="Filter these results…" />
+
+          </div>
+
+          <div class="more-actions">
+
+            <button id="reviewsReset" type="button" class="text-btn" data-i18n="resetFilters">Reset filters</button>
+
+            <button id="reviewsExport" type="button" class="export-btn" disabled>
+
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+
+              <span id="reviewsExportLabel">Export CSV</span>
+
+            </button>
+
+          </div>
+
+        </div>
+
+
+
+        <div id="reviewsToolbar" class="search-toolbar hidden">
+
+          <span id="reviewsSummary" class="search-summary"></span>
+
+        </div>
+
+        <div id="reviewsStatus" class="search-error hidden" role="alert"></div>
+
+        <div id="reviewsResults" class="search-results">
+
+          <div class="search-empty-state">
+
+            <div class="hint-card">
+
+              <span class="hint-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></span>
+
+              <strong data-i18n="reviewsHintTitle">Reviews</strong>
+
+              <span data-i18n="reviewsHintBody">Trustpilot, Yelp, Google Play, Amazon, Reddit and Best Buy, in one list.</span>
+
+            </div>
+
+          </div>
+
+        </div>
+
+      </main>
+
+    </div>
+
+
+
     <div id="sources" hidden></div>
 
     <div id="images" hidden></div>
@@ -858,9 +1126,11 @@
 
     <script src="/filters.js?v=20261116-menu-v1"></script>
 
-    <script src="/websearch.js?v=20261116-menu-v1"></script>
+    <script src="/websearch.js?v=20261116-reviews-v1"></script>
 
     <script src="/alerts.js?v=20261116-menu-v1"></script>
+
+    <script src="/reviews.js?v=20261116-reviews-v1"></script>
 
   </body>
 
