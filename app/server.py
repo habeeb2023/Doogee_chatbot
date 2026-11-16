@@ -26,6 +26,7 @@ from scraper.doogee_scraper.retrieval.products import (
 from scraper.doogee_scraper.retrieval.support import is_support_question
 from scraper.doogee_scraper.llm.ollama import OllamaChatClient
 from scraper.doogee_scraper.websearch import web_search
+from scraper.doogee_scraper.alerts import AlertError, AlertMonitor, AlertStore
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -35,6 +36,8 @@ API_VERSION = "2026.06.03-lang-models-v4"
 
 class AppConfig:
     db_path = ROOT_DIR / "data" / "doogee.sqlite"
+    alerts_db_path = ROOT_DIR / "data" / "alerts.sqlite"
+    alert_interval_minutes = 30
     ollama_url = "http://localhost:11434"
     embedding_model = "nomic-embed-text"
     chat_model = "llama3.2"
@@ -46,11 +49,16 @@ class AppConfig:
 
 class DoogeeChatHandler(BaseHTTPRequestHandler):
     config = AppConfig()
+    alert_store: AlertStore | None = None
+    alert_monitor: AlertMonitor | None = None
 
     def do_GET(self) -> None:
         path = unquote(self.path.split("?", 1)[0])
         if path == "/api/websearch":
             self._handle_web_search()
+            return
+        if path in {"/api/alerts", "/api/alerts/items"}:
+            self._handle_alerts_get(path)
             return
         if path == "/api/health":
             self._send_json(
@@ -77,6 +85,9 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self) -> None:
+        if self.path.startswith("/api/alerts"):
+            self._handle_alerts_post()
+            return
         if self.path != "/api/ask":
             self.send_error(HTTPStatus.NOT_FOUND, "Endpoint not found")
             return
@@ -233,6 +244,72 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
             )
         except Exception as exc:
             self._send_json({"error": f"Web search failed: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _handle_alerts_get(self, path: str) -> None:
+        store, monitor = self.alert_store, self.alert_monitor
+        if store is None or monitor is None:
+            self._send_json({"error": "Alerts are not available."}, status=HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        params = parse_qs(urlsplit(self.path).query)
+        if path == "/api/alerts":
+            alerts = store.list_alerts()
+            self._send_json(
+                {
+                    "alerts": alerts,
+                    "new_total": sum(alert["new_count"] for alert in alerts),
+                    "interval_minutes": monitor.interval_minutes,
+                    "checking": monitor.checking_ids(),
+                }
+            )
+            return
+        raw_alert = (params.get("alert_id") or [""])[0]
+        self._send_json(
+            {
+                "items": store.list_items(
+                    alert_id=int(raw_alert) if raw_alert.isdigit() else None,
+                    unseen_only=(params.get("unseen") or ["0"])[0] == "1",
+                    limit=clamp_int((params.get("limit") or [100])[0], 1, 300, 100),
+                )
+            }
+        )
+
+    def _handle_alerts_post(self) -> None:
+        store, monitor = self.alert_store, self.alert_monitor
+        if store is None or monitor is None:
+            self._send_json({"error": "Alerts are not available."}, status=HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        try:
+            payload = self._read_json()
+            action = urlsplit(self.path).path
+            if action == "/api/alerts":
+                alert = store.create_alert(
+                    str(payload.get("keyword") or ""),
+                    language=normalize_language(payload.get("language"), str(payload.get("keyword") or "")),
+                )
+                monitor.check_async(alert["id"])  # first run records the baseline
+                self._send_json({"alert": alert}, status=HTTPStatus.CREATED)
+            elif action == "/api/alerts/delete":
+                deleted = store.delete_alert(clamp_int(payload.get("id"), 1, 2**31, 0))
+                self._send_json({"deleted": deleted})
+            elif action == "/api/alerts/check":
+                raw_id = payload.get("id")
+                monitor.check_async(clamp_int(raw_id, 1, 2**31, 0) if raw_id is not None else None)
+                self._send_json({"started": True})
+            elif action == "/api/alerts/seen":
+                raw_ids = payload.get("item_ids")
+                item_ids = [int(value) for value in raw_ids if str(value).isdigit()] if isinstance(raw_ids, list) else None
+                raw_alert = payload.get("alert_id")
+                marked = store.mark_seen(
+                    alert_id=clamp_int(raw_alert, 1, 2**31, 0) if raw_alert is not None else None,
+                    item_ids=item_ids,
+                )
+                self._send_json({"marked": marked})
+            else:
+                self.send_error(HTTPStatus.NOT_FOUND, "Endpoint not found")
+        except AlertError as exc:
+            self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+        except Exception as exc:
+            self._send_json({"error": f"Alert request failed: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def log_message(self, format: str, *args: Any) -> None:
         print(f"[web] {self.address_string()} - {format % args}")
@@ -629,7 +706,20 @@ def main() -> None:
     parser.add_argument("--ollama-url", default=AppConfig.ollama_url)
     parser.add_argument("--embedding-model", default=AppConfig.embedding_model)
     parser.add_argument("--chat-model", default=AppConfig.chat_model)
+    parser.add_argument("--alerts-db", default=str(AppConfig.alerts_db_path))
+    parser.add_argument(
+        "--alert-interval",
+        type=float,
+        default=AppConfig.alert_interval_minutes,
+        help="Minutes between keyword alert checks (default: 30).",
+    )
     args = parser.parse_args()
+
+    alert_store = AlertStore(Path(args.alerts_db))
+    alert_monitor = AlertMonitor(alert_store, interval_minutes=max(1.0, args.alert_interval))
+    DoogeeChatHandler.alert_store = alert_store
+    DoogeeChatHandler.alert_monitor = alert_monitor
+    alert_monitor.start()
 
     DoogeeChatHandler.config.db_path = Path(args.db)
     DoogeeChatHandler.config.ollama_url = args.ollama_url
@@ -645,6 +735,7 @@ def main() -> None:
     print("If you still see old behavior, stop ALL old python servers first.")
     print("=" * 60)
     print(f"Using chat model: {args.chat_model}")
+    print(f"Keyword alerts: checking every {alert_monitor.interval_minutes:g} min ({args.alerts_db})")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

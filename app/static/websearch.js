@@ -50,20 +50,21 @@
   });
 
   // —— Side tabs ——
+  const panels = { chat: chatPanel, search: searchPanel, alerts: document.querySelector("#alertsPanel") };
   tabs.forEach((tab) => {
     tab.addEventListener("click", () => {
-      const showSearch = tab.dataset.tab === "search";
-      chatPanel.classList.toggle("hidden", showSearch);
-      searchPanel.classList.toggle("hidden", !showSearch);
+      const name = tab.dataset.tab;
+      Object.entries(panels).forEach(([panelName, panel]) => panel?.classList.toggle("hidden", panelName !== name));
       tabs.forEach((other) => {
         const active = other === tab;
         other.classList.toggle("active", active);
         other.setAttribute("aria-pressed", String(active));
       });
-      if (showSearch) {
+      if (name === "search") {
         syncLanguage();
         input.focus();
       }
+      document.dispatchEvent(new CustomEvent("doogee:tab", { detail: name }));
     });
   });
 

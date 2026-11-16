@@ -50,6 +50,16 @@
 
       </button>
 
+      <button type="button" class="side-tab" data-tab="alerts" aria-pressed="false">
+
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+
+        <span data-i18n="tabAlerts">Alerts</span>
+
+        <span id="alertsBadge" class="tab-badge" hidden>0</span>
+
+      </button>
+
     </nav>
 
 
@@ -440,6 +450,86 @@
 
 
 
+    <div class="chat-app search-app hidden" id="alertsPanel">
+
+      <header class="header">
+
+        <div class="header-left">
+
+          <div class="logo-mark" aria-hidden="true">
+
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+
+            </svg>
+
+          </div>
+
+          <div class="header-brand">
+
+            <span class="logo">DOOGEE</span>
+
+            <span class="logo-sub" data-i18n="alertsSubtitle">Keyword alerts</span>
+
+          </div>
+
+        </div>
+
+      </header>
+
+
+
+      <main class="search-main">
+
+        <form id="alertForm" class="search-bar">
+
+          <div class="search-field">
+
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+
+            <input id="alertInput" type="text" maxlength="100" autocomplete="off" data-i18n-placeholder="alertPlaceholder" placeholder="Keyword to watch, e.g. Doogee S200" />
+
+          </div>
+
+          <button id="alertCreate" class="search-submit" type="submit" data-i18n="alertCreate">Create alert</button>
+
+        </form>
+
+        <div class="alert-meta">
+
+          <span id="alertInterval"></span>
+
+          <button id="alertNotify" type="button" class="text-btn"></button>
+
+          <button id="alertCheckAll" type="button" class="text-btn" data-i18n="alertCheckAll">Check all now</button>
+
+        </div>
+
+        <div id="alertError" class="search-error hidden" role="alert"></div>
+
+        <div class="alerts-scroll">
+
+          <div id="alertList" class="alert-list"></div>
+
+          <div class="section-head alert-feed-head">
+
+            <h2><span data-i18n="alertFeedTitle">New uploads</span></h2>
+
+            <button id="alertMarkAll" type="button" class="text-btn" data-i18n="alertMarkAllRead">Mark all as read</button>
+
+          </div>
+
+          <div id="alertFeed" class="alert-feed"></div>
+
+        </div>
+
+      </main>
+
+    </div>
+
+
+
     <div id="sources" hidden></div>
 
     <div id="images" hidden></div>
@@ -608,7 +698,9 @@
 
     <script src="/app.js?v=20260603-lang-models-v2"></script>
 
-    <script src="/websearch.js?v=20261116-timeline-v1"></script>
+    <script src="/websearch.js?v=20261116-alerts-v1"></script>
+
+    <script src="/alerts.js?v=20261116-alerts-v1"></script>
 
   </body>
 
