@@ -27,7 +27,7 @@ window.DoogeeFilters = (() => {
   function textMatches(item, text) {
     const words = plain(text).trim().split(/\s+/).filter(Boolean);
     if (!words.length) return true;
-    const haystack = plain(`${item.title} ${sourceOf(item)}`);
+    const haystack = plain(`${item.title} ${sourceOf(item)} ${item.text || ""} ${item.place || ""} ${item.author || ""}`);
     return words.every((word) => haystack.includes(word));
   }
 

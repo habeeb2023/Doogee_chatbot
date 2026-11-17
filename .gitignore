@@ -16,6 +16,8 @@ data/doogee.sqlite
 data/doogee.sqlite-*
 data/alerts.sqlite
 data/alerts.sqlite-*
+data/settings.json
+data/.settings-*.tmp
 
 # IDE / OS
 .cursor/

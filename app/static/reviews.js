@@ -175,19 +175,31 @@
         throw new Error(response.status === 404 ? tr("searchRestart") : `HTTP ${response.status}`);
       }
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-      if (token !== searchToken) return;
+      if (token !== searchToken) return { stale: true };
       lastData = data;
       lastQuery = query;
+      DoogeeStore.set("reviews", { query, data, at: Date.now() });
       controls.clearSourceAndText(); // sites differ per search; match level, sort and rating carry over
       render();
+      return { data };
     } catch (error) {
-      if (token !== searchToken) return;
+      if (token !== searchToken) return { stale: true };
       results.innerHTML = "";
       showError(`${tr("searchError")} ${error.message}`);
+      return { error: error.message };
     } finally {
       if (token === searchToken) button.disabled = false;
     }
   }
+
+  // Lets the Insights tab run a review search in this tab and read the result.
+  window.DoogeeReviews = {
+    run(query) {
+      input.value = query;
+      clearButton.hidden = !query;
+      return runSearch(query);
+    },
+  };
 
   function showError(message) {
     errorBox.textContent = message;
@@ -229,10 +241,14 @@
     } else {
       body = `<p class="muted">${esc(tr(all.length ? "noFilterResults" : "reviewsNone"))}</p>`;
     }
+    const setup = (lastData.setup || []).length
+      ? `<p class="muted review-setup">${esc(tr("reviewsSetupHint", { sites: lastData.setup.join(", ") }))} <button type="button" class="text-btn" data-open-settings>${esc(tr("tabSettings"))}</button></p>`
+      : "";
     const failed = Object.keys(errors).length
       ? `<p class="muted">${esc(tr("reviewsSiteError"))} ${esc(Object.keys(errors).join(", "))}</p>`
       : "";
-    results.innerHTML = `<section class="result-section">${body}${failed}<p class="tl-note">${esc(tr("reviewsNote"))}</p></section>`;
+    results.innerHTML = `<section class="result-section">${body}${failed}${setup}<p class="tl-note">${esc(tr("reviewsNote"))}</p></section>`;
+    results.querySelector("[data-open-settings]")?.addEventListener("click", () => document.querySelector('[data-tab="settings"]')?.click());
     results.scrollTop = 0;
   }
 
@@ -240,10 +256,11 @@
     return `<div class="news-list">${items
       .map((item) => {
         const initial = esc((item.source || "?").trim().charAt(0).toUpperCase());
-        const meta = [item.source, item.published].filter(Boolean).map(esc).join(" · ");
+        const meta = [item.source, item.author, item.published].filter(Boolean).map(esc).join(" · ");
+        const snippet = item.text ? `<span class="review-text">${esc(item.text.length > 240 ? `${item.text.slice(0, 239)}…` : item.text)}</span>` : "";
         return `<a class="news-row${loose ? " is-loose" : ""}" href="${safeUrl(item.url)}" target="_blank" rel="noopener noreferrer">
           <span class="news-badge" aria-hidden="true">${initial}</span>
-          <span class="news-text"><span class="news-title">${esc(item.title)}</span><span class="news-meta">${DoogeeFilters.chip(item)}${stars(item.rating)}${meta}</span></span>
+          <span class="news-text"><span class="news-title">${esc(item.title)}</span>${snippet}<span class="news-meta">${DoogeeFilters.chip(item)}${stars(item.rating)}${meta}</span></span>
           <svg class="news-open" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
         </a>`;
       })

@@ -71,4 +71,23 @@ The Reviews tab (`/api/reviews`) finds review pages for a keyword on Trustpilot,
 
 - Results are links to review pages, not copied review text. A star rating is shown only when the page title states one.
 - Match, Site, Period, Rating, Sort and text filters work like the other tabs, and Export CSV saves exactly what the filters leave visible.
-- Direct Trustpilot/Reddit requests are blocked, and Google Maps/Yelp business reviews need official API keys, so this tab does not include them.
+- Direct Trustpilot/Reddit requests are blocked, so review *text* comes from official APIs (see Settings below). Without keys the tab still lists review-page links.
+
+## Settings Tab
+
+Stored in `data/settings.json` (git-ignored, plain text on this machine; saved keys are never sent back to the browser).
+
+- **Language model per feature:** Chat, Web Search insights, Reviews insights, Alerts insights and the Combined report can each use a different installed Ollama model. "Automatic" keeps the default (chat picks a model per language).
+- **Review API keys** (paste them in Settings, nothing to edit by hand):
+  - Google Places API (New): up to 5 reviews per place. Usage can be billed by Google.
+  - Yelp Fusion: up to 3 short review excerpts per business, and a search location is required.
+  - Reddit: client ID and secret from reddit.com/prefs/apps; returns posts mentioning the keyword.
+
+## Insights Tab
+
+One keyword and a **Run everything** button fill the Web Search and Reviews tabs at once, then Insights shows them:
+
+- Sub-tabs for Web Search, Reviews, Alerts and a combined Report. Each has graphs, key numbers, its own match/source/type/date/sentiment/topic/rating filters and sorting, a data list and CSV export.
+- Good / mixed / bad comes from the star rating when there is one, otherwise from a small word list (an LLM is not used for this tagging). Topics (battery, screen, camera...) are tagged the same way.
+- **Analyze with AI** sends compact statistics and a few quotes (never the whole list) to the model chosen in Settings and returns findings, concerns and suggestions. If Ollama is unreachable it falls back to simple rule-based findings.
+- **Report** combines everything with an AI overview of all the data and downloads as a PDF (`/api/insights/report`). The PDF writer needs no extra packages; charts are drawn in the browser. Text outside Latin-1 (e.g. Chinese) shows as `?` in the PDF text, but the charts keep every language.

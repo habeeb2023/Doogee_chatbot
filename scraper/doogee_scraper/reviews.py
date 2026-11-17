@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from typing import Any
 
+from . import review_sources
 from .relevance import annotate
-from .websearch import resolve_period, search_news
+from .sentiment import classify
+from .websearch import _in_range, resolve_period, search_news
 
 # key -> (label shown in the UI, site: domain)
 PLATFORMS: dict[str, tuple[str, str]] = {
@@ -53,36 +56,77 @@ def search_reviews(
     date_from: str | None = None,
     date_to: str | None = None,
     platforms: list[str] | None = None,
+    keys: dict[str, str] | None = None,
+    yelp_location: str = "United States",
 ) -> dict[str, Any]:
-    """Look for reviews on every chosen platform in parallel; one failing does not fail the rest."""
+    """Collect reviews: API sources with review text (when keys are set) plus review-page links.
+
+    One source failing does not fail the rest. Sources without a key are listed in ``setup``.
+    """
     query = " ".join(query.split())[:200]
     limit = max(1, min(int(limit), 30))
+    keys = keys or {}
     chosen = [key for key in (platforms or list(PLATFORMS)) if key in PLATFORMS] or list(PLATFORMS)
     start, end = resolve_period(period, date_from, date_to)
 
-    def one(key: str) -> tuple[str, list[dict[str, Any]], str]:
+    # API sources that return real review text. Each needs its key(s) from Settings.
+    api_jobs: dict[str, Any] = {}
+    setup: list[str] = []
+
+    def plan(label: str, ready: bool, job) -> None:
+        (api_jobs.__setitem__(label, job) if ready else setup.append(label))
+
+    plan("Google", bool(keys.get("google_places")), lambda: review_sources.google_reviews(query, keys["google_places"], language))
+    plan("Yelp", bool(keys.get("yelp")), lambda: review_sources.yelp_reviews(query, keys["yelp"], yelp_location))
+    plan(
+        "Reddit",
+        bool(keys.get("reddit_client_id") and keys.get("reddit_client_secret")),
+        lambda: review_sources.reddit_posts(query, keys["reddit_client_id"], keys["reddit_client_secret"]),
+    )
+
+    def run_api(label: str) -> tuple[str, list[dict[str, Any]], str]:
+        try:
+            found = [item for item in api_jobs[label]() if _in_range(_parse_day(item.get("date")), start, end)]
+            return label, found, ""
+        except Exception as exc:  # bad key, quota, network... reported per source
+            return label, [], str(exc)
+
+    def run_pages(key: str) -> tuple[str, list[dict[str, Any]], str]:
         label, domain = PLATFORMS[key]
         try:
             found = search_news(f"{query} review site:{domain}", language, limit, start, end)
-        except Exception as exc:  # network, parse, proxy... reported per platform
-            return key, [], str(exc)
+        except Exception as exc:
+            return label, [], str(exc)
         for item in found:
-            item["platform"] = key
-            item["source"] = label  # the shared "Source" filter groups by this
+            item.update(platform=key, source=label, kind="page", text="", author="", place="")
             rating = parse_rating(item["title"])
             item["rating"] = rating if rating is not None else ""
-        return key, found, ""
+        return label, found, ""
 
-    with ThreadPoolExecutor(max_workers=len(chosen)) as pool:
-        outcomes = list(pool.map(one, chosen))
+    workers = max(1, len(chosen) + len(api_jobs))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        api_futures = [pool.submit(run_api, label) for label in api_jobs]
+        page_futures = [pool.submit(run_pages, key) for key in chosen]
+        api_outcomes = [future.result() for future in api_futures]
+        page_outcomes = [future.result() for future in page_futures]
 
+    # A source that returned real review text replaces its link-only twin, so nothing is listed twice.
+    # If the API failed or found nothing, the links stay as a fallback.
+    with_text = {label for label, found, _ in api_outcomes if found}
     reviews: list[dict[str, Any]] = []
     errors: dict[str, str] = {}
-    for key, found, error in outcomes:
+    for label, found, error in api_outcomes:
         reviews.extend(found)
         if error:
-            errors[PLATFORMS[key][0]] = error
+            errors[label] = error
+    for label, found, error in page_outcomes:
+        if label not in with_text:
+            reviews.extend(found)
+        if error and label not in errors:
+            errors[label] = error
     annotate(query, reviews, "source")
+    for item in reviews:
+        item.update(classify(item.get("text") or item.get("title", ""), item.get("rating")))
     return {
         "query": query,
         "period": {
@@ -90,7 +134,16 @@ def search_reviews(
             "from": start.isoformat() if start else "",
             "to": end.isoformat() if end else "",
         },
-        "platforms": [PLATFORMS[key][0] for key in chosen],
+        "platforms": sorted({item["source"] for item in reviews} | set(PLATFORMS[key][0] for key in chosen)),
         "reviews": reviews,
         "errors": errors,
+        "setup": setup,
+        "with_text": sum(1 for item in reviews if item.get("text")),
     }
+
+
+def _parse_day(value: Any):
+    try:
+        return date.fromisoformat(str(value or "")[:10])
+    except ValueError:
+        return None

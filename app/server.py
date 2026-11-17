@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +11,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import requests
+
+from app.singleton import replace_running_server, warn_if_shared
 from scraper.doogee_scraper.prompts import (
     product_search_system_prompt,
     sanitize_customer_answer,
@@ -29,6 +33,9 @@ from scraper.doogee_scraper.websearch import web_search
 from scraper.doogee_scraper.alerts import AlertError, AlertMonitor, AlertStore
 from scraper.doogee_scraper.exporting import alert_rows, review_rows, rows_to_csv, safe_filename, search_rows
 from scraper.doogee_scraper.reviews import PLATFORMS as REVIEW_PLATFORMS, search_reviews
+from scraper.doogee_scraper.appsettings import AppSettings
+from scraper.doogee_scraper.insights import analyze as analyze_insights, build_overview
+from scraper.doogee_scraper.reportpdf import build_report_pdf
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -53,6 +60,7 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
     config = AppConfig()
     alert_store: AlertStore | None = None
     alert_monitor: AlertMonitor | None = None
+    app_settings: AppSettings | None = None
 
     def do_GET(self) -> None:
         path = unquote(self.path.split("?", 1)[0])
@@ -61,6 +69,9 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/reviews":
             self._handle_reviews()
+            return
+        if path == "/api/settings":
+            self._handle_settings_get()
             return
         if path in {"/api/alerts", "/api/alerts/items"}:
             self._handle_alerts_get(path)
@@ -93,11 +104,28 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/alerts"):
             self._handle_alerts_post()
             return
+        if self.path == "/api/shutdown":
+            # Used by a newer copy of the app to replace this one; only ever from this computer.
+            if self.client_address[0] not in {"127.0.0.1", "::1"}:
+                self.send_error(HTTPStatus.FORBIDDEN, "Local requests only")
+                return
+            self._send_json({"stopping": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
         if self.path == "/api/export/search":
             self._handle_search_export()
             return
         if self.path == "/api/export/reviews":
             self._handle_reviews_export()
+            return
+        if self.path == "/api/settings":
+            self._handle_settings_post()
+            return
+        if self.path == "/api/insights/analyze":
+            self._handle_insights_analyze()
+            return
+        if self.path == "/api/insights/report":
+            self._handle_insights_report()
             return
         if self.path != "/api/ask":
             self.send_error(HTTPStatus.NOT_FOUND, "Endpoint not found")
@@ -277,10 +305,88 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
                     date_from=(params.get("from") or [None])[0],
                     date_to=(params.get("to") or [None])[0],
                     platforms=platforms or None,
+                    keys=self.app_settings.keys() if self.app_settings else None,
+                    yelp_location=self.app_settings.yelp_location() if self.app_settings else "United States",
                 )
             )
         except Exception as exc:
             self._send_json({"error": f"Review search failed: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _ollama_models(self) -> tuple[list[str], str]:
+        """Installed Ollama models (embedding models left out) and an error text if Ollama is unreachable."""
+        try:
+            with requests.Session() as session:
+                session.trust_env = False
+                response = session.get(f"{self.config.ollama_url.rstrip('/')}/api/tags", timeout=4)
+            response.raise_for_status()
+            names = [m.get("name", "") for m in response.json().get("models", [])]
+            return sorted(n for n in names if n and "embed" not in n.lower()), ""
+        except Exception as exc:
+            return [], f"Could not reach Ollama at {self.config.ollama_url}: {exc}"
+
+    def _settings_payload(self) -> dict[str, Any]:
+        settings = self.app_settings
+        payload = settings.public() if settings else {"features": {}, "models": {}, "keys": {}, "yelp_location": ""}
+        models, error = self._ollama_models()
+        payload["available_models"] = models
+        payload["ollama_error"] = error
+        payload["default_model"] = self.config.chat_model
+        return payload
+
+    def _handle_settings_get(self) -> None:
+        self._send_json(self._settings_payload())
+
+    def _handle_settings_post(self) -> None:
+        if self.app_settings is None:
+            self._send_json({"error": "Settings are not available."}, status=HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        try:
+            self.app_settings.update(self._read_json())
+            self._send_json(self._settings_payload())
+        except Exception as exc:
+            self._send_json({"error": f"Could not save settings: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+
+    def _handle_insights_analyze(self) -> None:
+        try:
+            payload = self._read_json()
+            scope = str(payload.get("scope") or "report")
+            if scope not in {"search", "reviews", "alerts", "report"}:
+                scope = "report"
+            language = normalize_language(payload.get("language"), "")
+            query = " ".join(str(payload.get("query") or "").split())[:200]
+
+            def dict_list(value: Any) -> list[dict[str, Any]]:
+                return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
+
+            search = payload.get("search") if isinstance(payload.get("search"), dict) else None
+            if search:
+                search = {"news": dict_list(search.get("news")), "videos": dict_list(search.get("videos"))}
+            overview = build_overview(query, search, dict_list(payload.get("reviews")), dict_list(payload.get("alerts")))
+
+            chosen = self.app_settings.model_for(scope) if self.app_settings else ""
+            model = chosen or self.config.chat_model
+            client = OllamaChatClient(self.config.ollama_url, model, timeout_seconds=240, temperature=0.3, num_ctx=8192, json_mode=True)
+            started = time.perf_counter()
+            result = analyze_insights(scope, language, overview, client.chat)
+            result["model"] = model
+            result["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
+            self._send_json({"analysis": result, "overview": overview})
+        except Exception as exc:
+            self._send_json({"error": f"Analysis failed: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+
+    def _handle_insights_report(self) -> None:
+        try:
+            pdf = build_report_pdf(self._read_json())
+        except Exception as exc:
+            self._send_json({"error": f"Could not build the PDF: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+            return
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/pdf")
+        self.send_header("Content-Disposition", 'attachment; filename="doogee-insights-report.pdf"')
+        self.send_header("Content-Length", str(len(pdf)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(pdf)
 
     def _handle_reviews_export(self) -> None:
         try:
@@ -510,8 +616,9 @@ def read_request_settings(payload: dict[str, Any], config: AppConfig) -> dict[st
     settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else {}
     question = str(payload.get("question") or "")
     language = normalize_language(payload.get("language"), question)
+    chosen_model = DoogeeChatHandler.app_settings.model_for("chat") if DoogeeChatHandler.app_settings else ""
     return {
-        "chat_model": chat_model_for_language(language),
+        "chat_model": chosen_model or chat_model_for_language(language),
         "temperature": clamp_float(settings.get("temperature"), 0.0, 1.2, config.temperature),
         "top_p": clamp_float(settings.get("top_p"), 0.1, 1.0, config.top_p),
         "retrieval_limit": clamp_int(settings.get("retrieval_limit"), 2, 8, config.retrieval_limit),
@@ -784,6 +891,7 @@ def main() -> None:
     parser.add_argument("--embedding-model", default=AppConfig.embedding_model)
     parser.add_argument("--chat-model", default=AppConfig.chat_model)
     parser.add_argument("--alerts-db", default=str(AppConfig.alerts_db_path))
+    parser.add_argument("--settings-file", default=str(ROOT_DIR / "data" / "settings.json"))
     parser.add_argument(
         "--alert-interval",
         type=float,
@@ -791,7 +899,9 @@ def main() -> None:
         help="Minutes between keyword alert checks (default: 30).",
     )
     args = parser.parse_args()
+    replace_running_server(args.host, args.port)  # stop any older copy still holding the port
 
+    DoogeeChatHandler.app_settings = AppSettings(Path(args.settings_file))
     alert_store = AlertStore(Path(args.alerts_db))
     alert_monitor = AlertMonitor(alert_store, interval_minutes=max(1.0, args.alert_interval))
     DoogeeChatHandler.alert_store = alert_store
@@ -809,8 +919,8 @@ def main() -> None:
     print(f"Running at http://{args.host}:{args.port}")
     print("Health check: /api/health")
     print("Picture requests return images — NOT product lists.")
-    print("If you still see old behavior, stop ALL old python servers first.")
     print("=" * 60)
+    warn_if_shared(args.port)
     print(f"Using chat model: {args.chat_model}")
     print(f"Keyword alerts: checking every {alert_monitor.interval_minutes:g} min ({args.alerts_db})")
     try:
@@ -819,6 +929,7 @@ def main() -> None:
         print("\nShutting down...")
     finally:
         server.server_close()
+        alert_monitor.stop()
 
 
 if __name__ == "__main__":

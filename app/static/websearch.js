@@ -79,6 +79,8 @@
     search: searchPanel,
     alerts: document.querySelector("#alertsPanel"),
     reviews: document.querySelector("#reviewsPanel"),
+    insights: document.querySelector("#insightsPanel"),
+    settings: document.querySelector("#settingsPanel"),
   };
   tabs.forEach((tab) => {
     tab.addEventListener("click", () => {
@@ -209,19 +211,31 @@
         throw new Error(response.status === 404 ? tr("searchRestart") : `HTTP ${response.status}`);
       }
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-      if (token !== searchToken) return;
+      if (token !== searchToken) return { stale: true };
       lastData = data;
       lastQuery = query;
+      DoogeeStore.set("search", { query, data, at: Date.now() });
       controls.clearSourceAndText(); // sources differ per search; the match level and sort carry over
       renderResults();
+      return { data };
     } catch (error) {
-      if (token !== searchToken) return;
+      if (token !== searchToken) return { stale: true };
       results.innerHTML = "";
       showError(`${tr("searchError")} ${error.message}`);
+      return { error: error.message };
     } finally {
       if (token === searchToken) button.disabled = false;
     }
   }
+
+  // Lets the Insights tab run a search in this tab and read the result.
+  window.DoogeeSearch = {
+    run(query) {
+      input.value = query;
+      clearButton.hidden = !query;
+      return runSearch(query);
+    },
+  };
 
   function showError(message) {
     errorBox.textContent = message;
