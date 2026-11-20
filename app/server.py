@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import requests
 
+from app.friendly_errors import error_payload
 from app.singleton import replace_running_server, warn_if_shared
 from scraper.doogee_scraper.prompts import (
     product_search_system_prompt,
@@ -256,7 +257,12 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
             self._send_json(response_payload)
         except Exception as exc:
             self._send_json(
-                {"error": f"Unable to answer right now: {exc}"},
+                error_payload(
+                    exc,
+                    ollama_url=self.config.ollama_url,
+                    model=locals().get("request_settings", {}).get("chat_model"),
+                    inline_fix=False,
+                ),
                 status=HTTPStatus.INTERNAL_SERVER_ERROR,
             )
 
@@ -282,7 +288,7 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
                 )
             )
         except Exception as exc:
-            self._send_json({"error": f"Web search failed: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+            self._send_failure(exc, "Web search failed.", HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def _handle_reviews(self) -> None:
         params = parse_qs(urlsplit(self.path).query)
@@ -310,7 +316,12 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
                 )
             )
         except Exception as exc:
-            self._send_json({"error": f"Review search failed: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+            self._send_failure(exc, "Review search failed.", HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _send_failure(self, exc: Exception, prefix: str, status: HTTPStatus) -> None:
+        payload = error_payload(exc, self.config.ollama_url)
+        payload["error"] = f"{prefix} {payload['error']}"
+        self._send_json(payload, status=status)
 
     def _ollama_models(self) -> tuple[list[str], str]:
         """Installed Ollama models (embedding models left out) and an error text if Ollama is unreachable."""
@@ -322,7 +333,7 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
             names = [m.get("name", "") for m in response.json().get("models", [])]
             return sorted(n for n in names if n and "embed" not in n.lower()), ""
         except Exception as exc:
-            return [], f"Could not reach Ollama at {self.config.ollama_url}: {exc}"
+            return [], error_payload(exc, self.config.ollama_url)["error"]
 
     def _settings_payload(self) -> dict[str, Any]:
         settings = self.app_settings
@@ -344,7 +355,7 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
             self.app_settings.update(self._read_json())
             self._send_json(self._settings_payload())
         except Exception as exc:
-            self._send_json({"error": f"Could not save settings: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+            self._send_failure(exc, "Could not save settings.", HTTPStatus.BAD_REQUEST)
 
     def _handle_insights_analyze(self) -> None:
         try:
@@ -372,13 +383,13 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
             result["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
             self._send_json({"analysis": result, "overview": overview})
         except Exception as exc:
-            self._send_json({"error": f"Analysis failed: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+            self._send_failure(exc, "Analysis failed.", HTTPStatus.BAD_REQUEST)
 
     def _handle_insights_report(self) -> None:
         try:
             pdf = build_report_pdf(self._read_json())
         except Exception as exc:
-            self._send_json({"error": f"Could not build the PDF: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+            self._send_failure(exc, "Could not build the PDF.", HTTPStatus.BAD_REQUEST)
             return
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "application/pdf")
@@ -396,7 +407,7 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
             reviews = [entry for entry in raw if isinstance(entry, dict)] if isinstance(raw, list) else []
             self._send_csv(rows_to_csv(review_rows(query, reviews)), safe_filename("doogee-reviews", query))
         except Exception as exc:
-            self._send_json({"error": f"Export failed: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+            self._send_failure(exc, "Export failed.", HTTPStatus.BAD_REQUEST)
 
     def _handle_search_export(self) -> None:
         try:
@@ -409,7 +420,7 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
             data = rows_to_csv(search_rows(query, dict_list(payload.get("news")), dict_list(payload.get("videos"))))
             self._send_csv(data, safe_filename("doogee-search", query))
         except Exception as exc:
-            self._send_json({"error": f"Export failed: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+            self._send_failure(exc, "Export failed.", HTTPStatus.BAD_REQUEST)
 
     def _send_csv(self, data: bytes, filename: str) -> None:
         self.send_response(HTTPStatus.OK)
@@ -492,7 +503,7 @@ class DoogeeChatHandler(BaseHTTPRequestHandler):
         except AlertError as exc:
             self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
         except Exception as exc:
-            self._send_json({"error": f"Alert request failed: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+            self._send_failure(exc, "Alert request failed.", HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def log_message(self, format: str, *args: Any) -> None:
         print(f"[web] {self.address_string()} - {format % args}")

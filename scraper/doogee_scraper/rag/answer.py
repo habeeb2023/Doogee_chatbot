@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
+
+import requests
 
 from scraper.doogee_scraper.embeddings.ollama import OllamaEmbedder
 from scraper.doogee_scraper.llm.ollama import OllamaChatClient
@@ -84,6 +87,17 @@ class RagEngine:
                 answer=t("rag_no_context", lang),
                 sources=[],
             )
+        missing = _uncovered_category(question, sources)
+        if missing:
+            return RagAnswer(
+                question=question,
+                answer=(
+                    f"I don't have any information about a DOOGEE {missing} in our catalog, "
+                    "so I'd rather not guess. You can check doogee.com or contact sale@doogee.com. "
+                    "I'm happy to help with our phones and tablets instead."
+                ),
+                sources=[],
+            )
 
         messages = build_chat_messages(
             question=question,
@@ -107,13 +121,17 @@ class RagEngine:
         tags: list[str] | None,
         source_type: str | None,
     ) -> list[SearchResult]:
-        semantic_results = self.search.semantic_search(
-            question,
-            embedder=self.embedder,
-            limit=limit,
-            tags=tags,
-            source_type=source_type,
-        )
+        try:
+            semantic_results = self.search.semantic_search(
+                question,
+                embedder=self.embedder,
+                limit=limit,
+                tags=tags,
+                source_type=source_type,
+            )
+        except requests.RequestException:
+            # Embedding model slow/unavailable (e.g. cold load): keyword search still works.
+            semantic_results = []
         keyword_results = self.search.keyword_search(
             question,
             limit=limit,
@@ -231,6 +249,27 @@ Content:
 
 {user_answer_directive(language)}
 """
+
+
+_CATEGORY_TERMS = {
+    "power station": r"power\s?stations?",
+    "smart home product": r"(?:doogee\s+home\b|smart\s+home\b)",
+    "solar panel": r"solar",
+}
+
+
+def _uncovered_category(question: str, sources: list[SearchResult]) -> str | None:
+    """Name a product category the customer asked about that no retrieved chunk mentions."""
+    for label, pattern in _CATEGORY_TERMS.items():
+        if not re.search(pattern, question, re.I):
+            continue
+        if any(
+            re.search(pattern, f"{s.title} {s.chunk_text}", re.I) and s.source_type == "product"
+            for s in sources
+        ):
+            continue
+        return label
+    return None
 
 
 def _question_wants_urls(question: str) -> bool:

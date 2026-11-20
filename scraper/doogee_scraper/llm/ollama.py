@@ -39,7 +39,7 @@ class OllamaChatClient:
             options = {"temperature": self.temperature, "top_p": self.top_p}
             if self.num_ctx:
                 options["num_ctx"] = self.num_ctx
-            body = {"model": self.model, "stream": False, "messages": messages, "options": options}
+            body = {"model": self.model, "stream": False, "messages": messages, "options": options, "keep_alive": "30m"}
             if self.json_mode:
                 body["format"] = "json"
             response = session.post(f"{self.base_url}/api/chat", json=body, timeout=self.timeout_seconds)

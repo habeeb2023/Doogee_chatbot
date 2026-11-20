@@ -74,7 +74,9 @@ form.addEventListener("submit", async (event) => {
     });
     const data = await response.json();
     if (!response.ok) {
-      throw new Error(data.error || "Request failed.");
+      const failure = new Error(data.message || data.error || "Request failed.");
+      failure.fix = data.fix || "";
+      throw failure;
     }
     removeTyping();
     appendMessage("bot", data.answer, resolveInlineImages(data));
@@ -85,6 +87,18 @@ form.addEventListener("submit", async (event) => {
   } catch (error) {
     removeTyping();
     appendMessage("bot", `${DoogeeI18n.t("errorPrefix", assistantLanguage)} ${error.message}`);
+    if (error.fix) {
+      const bubbles = document.querySelectorAll(".message.bot .bubble");
+      const bubble = bubbles[bubbles.length - 1];
+      if (bubble) {
+        const label = document.createElement("p");
+        label.textContent = "To fix it, run this in a terminal:";
+        const code = document.createElement("pre");
+        code.textContent = error.fix;
+        code.style.cssText = "background:#111;color:#eee;padding:8px 10px;border-radius:6px;overflow-x:auto;user-select:all;white-space:pre-wrap;";
+        bubble.append(label, code);
+      }
+    }
   } finally {
     setLoading(false);
   }

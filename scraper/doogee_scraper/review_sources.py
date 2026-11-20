@@ -30,6 +30,14 @@ def _snippet(text: str, limit: int = 90) -> str:
 
 
 def _check(response: requests.Response, name: str) -> Any:
+    if name == "Google Places" and response.status_code in (401, 403):
+        raise SourceError(
+            "Google refused your key (the key itself is fine, Google's side is blocking it). Check in Google Cloud Console: "
+            "1) \"Places API (New)\" is enabled for the same project as the key (the older \"Places API\" does not work); "
+            "2) billing is turned on for that project; "
+            "3) under the key's API restrictions, \"Places API (New)\" is allowed (or restrictions are set to none); "
+            "4) the key has no website/IP restriction that blocks this computer."
+        )
     if response.status_code in (400, 401, 403):
         detail = ""
         try:

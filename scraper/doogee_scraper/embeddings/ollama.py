@@ -15,7 +15,7 @@ class OllamaEmbedder:
             session.trust_env = False
             response = session.post(
                 f"{self.base_url}/api/embeddings",
-                json={"model": self.model, "prompt": text},
+                json={"model": self.model, "prompt": text, "keep_alive": "30m"},
                 timeout=self.timeout_seconds,
             )
         response.raise_for_status()

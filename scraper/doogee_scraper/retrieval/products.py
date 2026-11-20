@@ -78,6 +78,10 @@ class ProductFinder:
             if link_answer is not None:
                 return link_answer
 
+        ranking = detect_ranking_request(question)
+        if ranking is not None:
+            return self._answer_ranking(ranking, question, lang)
+
         filters = parse_product_filters(
             question,
             context_products=context_products,
@@ -112,6 +116,45 @@ class ProductFinder:
             return None
 
         return self._to_answer(question, filters, products, partial_matches=partial_matches, language=lang)
+
+    def _answer_ranking(self, ranking: str, question: str, lang: str = "en") -> dict[str, Any]:
+        """Answer "biggest battery" / "cheapest" from the catalog, never from the LLM."""
+        wants_tablet = bool(re.search(r"\b(tablets?|tab)\b", question, re.I))
+        candidates = [self._row_to_candidate(row) for row in self._product_rows()]
+        pool = [c for c in candidates if _is_tablet(c) == wants_tablet]
+        if ranking == "battery":
+            pool = [c for c in pool if c.battery_mah]
+            best = max((c.battery_mah or 0) for c in pool) if pool else 0
+            top = sorted(
+                (c for c in pool if c.battery_mah == best),
+                key=lambda c: (c.price is None or c.price <= 0, c.price or 0),
+            )
+            noun = "tablet" if wants_tablet else "phone"
+            lines = [
+                f"The largest battery in our {noun} lineup is {best}mAh. "
+                f"{len(top)} model{'s' if len(top) != 1 else ''} reach it:"
+            ]
+        else:
+            pool = [c for c in pool if c.price and c.price > 0]
+            top = sorted(pool, key=lambda c: c.price or 0)[:5]
+            noun = "tablet" if wants_tablet else "phone"
+            lines = [f"Our lowest-priced {noun} models right now:"]
+        for product in top[:7]:
+            price = f"${product.price:.2f}" if product.price and product.price > 0 else "price not listed"
+            lines.append(
+                f"- {short_product_title(product.title)} ({product.battery_mah or '?'}mAh, {price})"
+            )
+        if ranking == "battery":
+            lines.append("Other models have smaller batteries; ask me about any specific one.")
+        lines.append("Prices and availability can change, so confirm on the official product page.")
+        return {
+            "answer": "\n".join(lines),
+            "sources": [candidate_to_source(p) for p in top[:5]],
+            "products": [candidate_to_product(p) for p in top[:3]],
+            "images": [],
+            "show_images": False,
+            "handler": "product_ranking",
+        }
 
     def _picture_not_found_answer(self, lang: str = "en") -> dict[str, Any]:
         return {
@@ -480,6 +523,24 @@ class ProductFinder:
             "needs_llm_summary": has_structured_filters(filters),
             "partial_matches": partial_matches,
         }
+
+
+def _is_tablet(product: ProductCandidate) -> bool:
+    return bool(re.search(r"\b(tablet|tab\s?\w*)\b", product.title, re.I)) and "phone" not in product.title.lower()
+
+
+def detect_ranking_request(question: str) -> str | None:
+    """Return 'battery' or 'price' for superlative questions, else None."""
+    value = question.lower()
+    if extract_name_query(question) and not re.search(r"\b(biggest|largest|best|cheapest)\b", value):
+        return None
+    if re.search(r"\b(biggest|largest|highest|longest|most|best|max(?:imum)?)\b[^?.]{0,25}\bbatter", value):
+        return "battery"
+    if re.search(r"\bbatter\w*\b[^?.]{0,25}\b(biggest|largest|highest|longest)\b", value):
+        return "battery"
+    if re.search(r"\b(cheapest|lowest[- ]priced?|least expensive|most affordable)\b", value):
+        return "price"
+    return None
 
 
 def parse_product_filters(
