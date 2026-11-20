@@ -82,6 +82,10 @@ class ProductFinder:
         if ranking is not None:
             return self._answer_ranking(ranking, question, lang)
 
+        list_category = detect_list_request(question)
+        if list_category and not has_structured_filters(parse_product_filters(question)):
+            return self._answer_list(list_category)
+
         filters = parse_product_filters(
             question,
             context_products=context_products,
@@ -121,7 +125,7 @@ class ProductFinder:
         """Answer "biggest battery" / "cheapest" from the catalog, never from the LLM."""
         wants_tablet = bool(re.search(r"\b(tablets?|tab)\b", question, re.I))
         candidates = [self._row_to_candidate(row) for row in self._product_rows()]
-        pool = [c for c in candidates if _is_tablet(c) == wants_tablet]
+        pool = _products_in_category(candidates, "tablet" if wants_tablet else "phone")
         if ranking == "battery":
             pool = [c for c in pool if c.battery_mah]
             best = max((c.battery_mah or 0) for c in pool) if pool else 0
@@ -154,6 +158,38 @@ class ProductFinder:
             "images": [],
             "show_images": False,
             "handler": "product_ranking",
+        }
+
+    def _answer_list(self, category: str) -> dict[str, Any]:
+        """Complete, formatted catalog list straight from the database (no LLM, no invented specs)."""
+        candidates = [self._row_to_candidate(row) for row in self._product_rows()]
+        pool = _products_in_category(candidates, category)
+        pool.sort(key=lambda c: (c.price is None or c.price <= 0, c.price or 0, c.title))
+        label = {"tablet": "tablets", "phone": "phones", "rugged phone": "rugged phones"}[category]
+        if not pool:
+            return {
+                "answer": f"I couldn't find any DOOGEE {label} in our catalog right now.",
+                "sources": [], "products": [], "images": [], "show_images": False,
+                "handler": "product_list",
+            }
+        lines = [f"Here are all {len(pool)} DOOGEE {label} in our store, from lowest to highest price:"]
+        for product in pool:
+            details = []
+            if product.battery_mah:
+                details.append(f"{product.battery_mah}mAh")
+            details.append(f"${product.price:.2f}" if product.price and product.price > 0 else "price not listed")
+            if normalize_availability(product.availability) == "sold_out":
+                details.append("sold out")
+            lines.append(f"- {short_list_name(product.title)} ({', '.join(details)})")
+        lines.append("Tell me a model name for full details, or add a budget, battery size or feature to narrow the list. "
+                     "Prices and availability can change, so confirm on the official product page.")
+        return {
+            "answer": "\n".join(lines),
+            "sources": [candidate_to_source(p) for p in pool[:5]],
+            "products": [candidate_to_product(p) for p in pool[:3]],
+            "images": [],
+            "show_images": False,
+            "handler": "product_list",
         }
 
     def _picture_not_found_answer(self, lang: str = "en") -> dict[str, Any]:
@@ -525,8 +561,87 @@ class ProductFinder:
         }
 
 
+_ACCESSORY_RE = re.compile(
+    r"keyboard|pencil|stylus|\bpen\b|accessor|charger|charging stand|\bstand\b|speaker|watch|"
+    r"\bmouse\b|\bkit\b|\bfilm\b|\bcase\b|warranty|blind box|\bgift\b|^difference$",
+    re.I,
+)
+
+
+def _is_accessory(product: ProductCandidate) -> bool:
+    return bool(_ACCESSORY_RE.search(product.title))
+
+
 def _is_tablet(product: ProductCandidate) -> bool:
     return bool(re.search(r"\b(tablet|tab\s?\w*)\b", product.title, re.I)) and "phone" not in product.title.lower()
+
+
+def _products_in_category(candidates: list[ProductCandidate], category: str) -> list[ProductCandidate]:
+    """category: tablet | phone | rugged phone. Accessories never count."""
+    pool = [c for c in candidates if not _is_accessory(c)]
+    if category == "tablet":
+        return [c for c in pool if _is_tablet(c)]
+    phones = [c for c in pool if not _is_tablet(c) and (c.battery_mah or "phone" in c.title.lower())]
+    if category == "rugged phone":
+        return [c for c in phones if "rugged" in f"{c.title} {c.description} {' '.join(c.tags)}".lower()]
+    return phones
+
+
+_SHORT_STOP_RE = re.compile(
+    r'^(?:\d{2,}(?:\.\d+)?(?:mah|gb|zoll|inch|"|\'\'|w|mm)?|\d+(?:\.\d+)?(?:mah|gb|zoll|inch|w|mm)|'
+    r"android|rugged|large|dimensity|helio|unisoc|massive|elegant|ultra-thin|high|thermal|5g|4g|ai|"
+    r"with|for|smart|\d+\+\d+gb?|\d+gb\+.*)$",
+    re.I,
+)
+
+
+def short_list_name(title: str) -> str:
+    """Trim SEO-style titles down to the model name ('DOOGEE V Max 22000mAh Large...' -> 'DOOGEE V Max')."""
+    words = re.sub(r"^\[[^\]]*\]\s*", "", title).split()
+    kept: list[str] = []
+    for word in words:
+        if kept and _SHORT_STOP_RE.match(word.strip(",")):
+            break
+        kept.append(word)
+    name = " ".join(kept)
+    return name if len(kept) >= 2 else short_product_title(title)
+
+
+_LIST_CATEGORIES = (
+    ("rugged phone", r"rugged\s+(?:smart)?phones?|rugged\s+(?:devices?|models?)"),
+    ("tablet", r"tablets?"),
+    ("phone", r"(?:smart)?phones?|models?"),
+)
+_LIST_CUE_RE = re.compile(
+    r"\b(list|all|every|complete|full|lineup|line-up|range|catalog(?:ue)?|show me|what .{0,25}(?:have|offer|sell)|"
+    r"which .{0,25}(?:have|offer|sell)|available|tell me about|information on|info on)\b",
+    re.I,
+)
+_LIST_BLOCK_RE = re.compile(r"\b(best|recommend|suggest|should|compare|versus|vs|good for|better|cheapest|biggest|largest)\b", re.I)
+
+
+def detect_list_request(question: str) -> str | None:
+    """Return the category ('tablet' | 'phone' | 'rugged phone') when the customer wants a catalog list."""
+    value = question.lower()
+    if _LIST_BLOCK_RE.search(value) or not _LIST_CUE_RE.search(value):
+        return None
+    if extract_name_query_specific(question):
+        return None
+    for category, pattern in _LIST_CATEGORIES:
+        if re.search(rf"\b(?:{pattern})\b", value):
+            return category
+    return None
+
+
+def extract_name_query_specific(question: str) -> str | None:
+    """A real model name (V Max Plus, Blade20 Pro, S200...), not the bare word 'tab'."""
+    match = re.search(
+        r"\b(v\s*max(?:\s*(?:plus|pro|play|lr|2|s))?|blade\s?\d+\s*(?:pro|max|ultra|turbo|play|energy)?|"
+        r"s\d+\s*(?:ultra|plus|pro|gt|x|max)?|v\d+\s*pro|fire\s*\d+|tab\s+[a-z]\d+|[tu]\d+\w*|r\d+\w*)\b",
+        question,
+        re.I,
+    )
+    return match.group(0) if match else None
 
 
 def detect_ranking_request(question: str) -> str | None:

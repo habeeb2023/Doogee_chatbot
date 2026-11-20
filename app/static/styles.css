@@ -346,6 +346,27 @@ input {
   margin: 0;
 }
 
+.bubble p + p,
+.bubble p + .message-list,
+.bubble .message-list + p {
+  margin-top: 8px;
+}
+
+.bubble .message-list {
+  margin: 4px 0 0;
+  padding-left: 22px;
+  white-space: pre-line;
+}
+
+.bubble .message-list li {
+  margin: 0 0 6px;
+  padding-left: 2px;
+}
+
+.bubble .message-list li:last-child {
+  margin-bottom: 0;
+}
+
 .message-images {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));

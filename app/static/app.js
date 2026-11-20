@@ -224,6 +224,69 @@ function removeTyping() {
   document.querySelector("#typingIndicator")?.remove();
 }
 
+// Turn plain bot text into paragraphs and real <ul>/<ol> lists. Built with DOM
+// nodes and textContent only, so model output can never inject HTML.
+function appendInline(el, text) {
+  text.split(/(\*\*[^*\n]+\*\*)/).forEach((part) => {
+    if (!part) return;
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      const strong = document.createElement("strong");
+      strong.textContent = part.slice(2, -2);
+      el.appendChild(strong);
+    } else {
+      el.appendChild(document.createTextNode(part));
+    }
+  });
+}
+
+function renderRichText(container, text) {
+  const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+  const itemPattern = /^\s*(?:([-*•])|(\d+)[.)])\s+(.*)$/;
+  let paragraph = [];
+  let list = null;
+
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+    const p = document.createElement("p");
+    appendInline(p, paragraph.join("\n"));
+    container.appendChild(p);
+    paragraph = [];
+  };
+  const flushList = () => {
+    if (!list) return;
+    const el = document.createElement(list.ordered ? "ol" : "ul");
+    el.className = "message-list";
+    if (list.ordered && list.start > 1) el.start = list.start;
+    list.items.forEach((item) => {
+      const li = document.createElement("li");
+      appendInline(li, item);
+      el.appendChild(li);
+    });
+    container.appendChild(el);
+    list = null;
+  };
+
+  lines.forEach((line) => {
+    const match = line.match(itemPattern);
+    if (match) {
+      flushParagraph();
+      const ordered = Boolean(match[2]);
+      if (list && list.ordered !== ordered) flushList();
+      if (!list) list = { ordered, start: ordered ? Number(match[2]) : 1, items: [] };
+      list.items.push(match[3]);
+    } else if (!line.trim()) {
+      flushParagraph(); // a blank line keeps an open list going
+    } else if (list && /^\s+\S/.test(line)) {
+      list.items[list.items.length - 1] += `\n${line.trim()}`;
+    } else {
+      flushList();
+      paragraph.push(line);
+    }
+  });
+  flushParagraph();
+  flushList();
+}
+
 function appendMessage(role, text, images = []) {
   const article = document.createElement("article");
   article.className = `message ${role}`;
@@ -238,9 +301,13 @@ function appendMessage(role, text, images = []) {
   const bubble = document.createElement("div");
   bubble.className = "bubble";
 
-  const textNode = document.createElement("p");
-  textNode.textContent = text;
-  bubble.appendChild(textNode);
+  if (role === "bot") {
+    renderRichText(bubble, text);
+  } else {
+    const textNode = document.createElement("p");
+    textNode.textContent = text;
+    bubble.appendChild(textNode);
+  }
 
   if (role === "bot" && images.length) {
     const gallery = document.createElement("div");
