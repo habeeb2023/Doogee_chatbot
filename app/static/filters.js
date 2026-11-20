@@ -146,7 +146,9 @@ window.DoogeeFilters = (() => {
     const textInput = document.querySelector(`#${prefix}Text`);
     const resetButton = document.querySelector(`#${prefix}Reset`);
     const defaultSort = sortSelect ? "best" : "none";
-    const state = { match: "everything", source: "", text: "", sort: defaultSort };
+    const defaultMatch = options.defaultMatch || "everything";
+    const state = { match: defaultMatch, source: "", text: "", sort: defaultSort };
+    matchSelect.value = defaultMatch;
 
     matchSelect.addEventListener("change", () => {
       state.match = matchSelect.value;
@@ -165,11 +167,11 @@ window.DoogeeFilters = (() => {
       onChange();
     });
     resetButton.addEventListener("click", () => {
-      Object.assign(state, { match: "everything", source: "", text: "", sort: defaultSort });
+      Object.assign(state, { match: defaultMatch, source: "", text: "", sort: defaultSort });
       textInput.value = "";
       if (sortSelect) sortSelect.value = defaultSort;
       sourceSelect.value = "";
-      matchSelect.value = "everything";
+      matchSelect.value = defaultMatch;
       options.onReset?.();
       onChange();
     });
@@ -191,7 +193,7 @@ window.DoogeeFilters = (() => {
         state.text = "";
         textInput.value = "";
       },
-      isFiltering: () => state.match !== "everything" || Boolean(state.source) || Boolean(state.text.trim()),
+      isFiltering: () => state.match !== defaultMatch || Boolean(state.source) || Boolean(state.text.trim()),
     };
   }
 

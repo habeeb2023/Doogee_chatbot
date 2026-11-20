@@ -23,10 +23,16 @@
   const tr = (key, vars) => DoogeeI18n.t(key, lang(), vars);
 
   // Match level / source / text filters (shared with the Web Search tab).
-  const controls = DoogeeFilters.controls("alert", () => {
-    updateMoreCount();
-    render();
-  });
+  // Default to "All words": an alert only lists results whose title actually contains the keyword
+  // (the search engines also return loosely related items; pick "Everything" to see those).
+  const controls = DoogeeFilters.controls(
+    "alert",
+    () => {
+      updateMoreCount();
+      render();
+    },
+    { defaultMatch: "all" }
+  );
 
   // Everything beyond Match and Source sits behind "More options"; its badge counts active filters there.
   const menu = DoogeeFilters.moreMenu("alert");
